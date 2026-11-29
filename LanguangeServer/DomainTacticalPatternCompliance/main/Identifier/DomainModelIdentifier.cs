@@ -61,8 +61,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             if (s.ExplicitKind is { } explicitKind)
                 return new Decision(explicitKind, ranked, "explicit attribute");
 
-            if (DomainEventTypeCollector.IsStrong(s.EventEvidence))
-                return new Decision(DomainModelKind.DomainEvent, ranked, $"domain event evidence: {s.EventEvidence}");
+            // Combined method for domain events: data-holder stereotype + characteristics of the pattern.
+            if (IsDomainEvent(s, stereotypes))
+                return new Decision(DomainModelKind.DomainEvent, ranked, DomainEventReason(s, stereotypes));
 
             var best = ranked[0];
             var second = ranked[1];
@@ -75,6 +76,38 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             return new Decision(best.Kind, ranked, "scored");
         }
+
+        // ------------------------------------------------------------ domain event (combined method)
+
+        /// <summary>Data Class or Data Provider: the class mainly holds data (Dragan et al., 2010).</summary>
+        public static bool IsDataHolder(IReadOnlyCollection<ClassStereotype> st) =>
+            st.Contains(ClassStereotype.DataClass) || st.Contains(ClassStereotype.DataProvider);
+
+        /// <summary>
+        /// Combined rule: a data-holder stereotype, state that is immutable or set only in constructors, and a
+        /// publisher or a subscriber (or an explicit event marker such as IDomainEvent).
+        /// An Id member and a DateTime support the decision but are not required: Listing 18-1 has neither.
+        /// Publisher OR subscriber is enough here; constraint C9 later demands publisher AND subscriber.
+        /// </summary>
+        public static bool IsDomainEvent(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st) =>
+            IsDataHolder(st) && s.IsImmutableOrSetOnce && (s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent);
+
+        private static string DomainEventReason(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
+        {
+            var found = new List<string>
+            {
+                st.Contains(ClassStereotype.DataClass) ? "DataClass" : "DataProvider",
+                "immutable/set-once"
+            };
+            if (s.HasPublisher) found.Add("publisher");
+            if (s.HasSubscriber) found.Add("subscriber");
+            if (s.IsMarkedAsEvent) found.Add("marked as event");
+            if (s.HasIdMember) found.Add("id");
+            if (s.HasOccurrenceTime) found.Add("datetime");
+            return "domain event: " + string.Join(", ", found);
+        }
+
+        // ------------------------------------------------------------ scores
 
         public static double Score(DomainModelKind kind, DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
         {
@@ -117,8 +150,10 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                             if (s.HasStructuralEquality) score += 3;
                             if (s.SelfReturningMethods > 1) score += 3;
                         }
-                        // Event-like names/namespaces are immutable too; keep them from being taken as value objects.
-                        if (s.HasEventName || s.EventEvidence.HasFlag(DomainEventEvidence.EventsNamespace))
+                        // Events are immutable data too; keep event-like types from being taken as value objects.
+                        bool eventLike = s.HasEventName || s.EventEvidence.HasFlag(DomainEventEvidence.EventsNamespace) ||
+                                         s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent;
+                        if (eventLike)
                             score -= 3;
                         return score + (Has(ClassStereotype.DataProvider) || Has(ClassStereotype.DataClass) ? 3 : 0)
                              + (s.HasStructuralEquality ? 3 : 0)
@@ -170,17 +205,24 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                              + (s.IsStateless ? 1 : 0);
                     }
 
-                // Domain event: only weak evidence reaches this point (strong evidence is decided in Decide).
-                // Events namespace / IHandleMessages<T> + "Event" name + immutable state + occurrence time.
+                // Domain event: reached only when the combined rule in Decide did not apply, e.g. the class has
+                // no Data Class/Data Provider stereotype or its state can change after construction.
                 case DomainModelKind.DomainEvent:
                     {
-                        var weak = DomainEventEvidence.EventsNamespace | DomainEventEvidence.HandledAsMessage;
-                        if ((s.EventEvidence & weak) == 0 && !s.HasEventName) return Veto;
+                        bool used = s.HasPublisher || s.HasSubscriber;
+                        bool eventsNamespace = s.EventEvidence.HasFlag(DomainEventEvidence.EventsNamespace);
+                        bool messageHandled = s.EventEvidence.HasFlag(DomainEventEvidence.HandledAsMessage);
+                        if (!used && !s.IsMarkedAsEvent && !s.HasEventName && !eventsNamespace && !messageHandled)
+                            return Veto;
 
-                        return (s.EventEvidence.HasFlag(DomainEventEvidence.EventsNamespace) ? 2 : 0)
-                             + (s.EventEvidence.HasFlag(DomainEventEvidence.HandledAsMessage) ? 2 : 0)
+                        return (used ? 3 : 0)
+                             + (s.IsMarkedAsEvent ? 2 : 0)
+                             + (IsDataHolder(st) ? 2 : 0)
                              + (s.HasEventName ? 2 : 0)
-                             + (s.AllStateReadOnly ? 1 : 0)
+                             + (eventsNamespace ? 2 : 0)
+                             + (messageHandled ? 2 : 0)
+                             + (s.IsImmutableOrSetOnce ? 1 : 0)
+                             + (s.HasIdMember ? 1 : 0)
                              + (s.HasOccurrenceTime ? 1 : 0)
                              - (s.IsStateless ? 3 : 0);
                     }

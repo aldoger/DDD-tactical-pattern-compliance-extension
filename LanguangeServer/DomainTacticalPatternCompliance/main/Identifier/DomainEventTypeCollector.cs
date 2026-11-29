@@ -9,11 +9,16 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace DomainTacticalPatternCompliance.main.Identifier
 {
+    /// <summary>
+    /// How a type takes part in domain events, found project-wide BEFORE classification.
+    /// The same pass records the publishers and subscribers of each type (Millett &amp; Tune, ch. 18):
+    /// they are characteristics of the domain event pattern and are needed again for constraint C9.
+    /// </summary>
     [Flags]
     public enum DomainEventEvidence
     {
         None = 0,
-        Raised = 1 << 0,           // DomainEvents.Raise(new X(..)), dispatcher.Raise(..), Bus.InMemory.Raise(..), Bus.Publish(..), AddDomainEvent(..)
+        Raised = 1 << 0,           // DomainEvents.Raise(new X(..)), dispatcher.Raise(..), Bus.Publish(..), AddDomainEvent(..), _events.Add(new X(..))
         Subscribed = 1 << 1,       // DomainEvents.Register<X>(..) (Udi Dahan), bus.Subscribe<X>()
         NativeEvent = 1 << 2,      // C# `event`: the delegate's parameter type, EventHandler<X>, Action<X>
         Handled = 1 << 3,          // IDomainEventHandler<X>, INotificationHandler<X>, IHandles<X>, IEventHandler<X>
@@ -28,7 +33,10 @@ namespace DomainTacticalPatternCompliance.main.Identifier
     /// One class taking part in a domain event: a publisher or a subscriber.
     /// <paramref name="Mechanism"/> says HOW it was recognised, <paramref name="Location"/> is file:line.
     /// </summary>
-    public sealed record EventParticipant(string TypeName, string Mechanism, string? Member, string Location);
+    /// <paramref name="ViaMessageHandler"/> marks a subscriber found only through NServiceBus IHandleMessages&lt;T&gt;,
+    /// which handles commands as well as events.
+    public sealed record EventParticipant(string TypeName, string Mechanism, string? Member, string Location,
+                                          bool ViaMessageHandler = false);
 
     public sealed class DomainEventInfo
     {
@@ -40,11 +48,23 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         public List<EventParticipant> Publishers { get; } = new();
         public List<EventParticipant> Subscribers { get; } = new();
+
+        /// <summary>Some class publishes this type (raise/publish call, event collection, C# event).</summary>
+        public bool HasPublisher => Publishers.Count > 0;
+
+        /// <summary>
+        /// Some class subscribes to or handles this type. A subscriber found only through IHandleMessages&lt;T&gt;
+        /// does not count here (T may be a command), but it is still listed in <see cref="Subscribers"/> for C9.
+        /// </summary>
+        public bool HasSubscriber => Subscribers.Any(s => !s.ViaMessageHandler);
     }
 
     public static class DomainEventTypeCollector
     {
-        /// <summary>Evidence strong enough to classify a type as a DomainEvent on its own.</summary>
+        /// <summary>
+        /// Evidence that points clearly to a domain event. Kept for reporting; classification now uses the
+        /// combined rule in DomainModelIdentifier (data-holder stereotype + event characteristics).
+        /// </summary>
         public const DomainEventEvidence Strong =
             DomainEventEvidence.Raised | DomainEventEvidence.Subscribed | DomainEventEvidence.NativeEvent |
             DomainEventEvidence.Handled | DomainEventEvidence.MarkerType | DomainEventEvidence.Attribute;
@@ -53,6 +73,13 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         private static readonly HashSet<string> PublishVerbs = new(StringComparer.Ordinal)
         {
             "Raise", "Publish", "Dispatch", "AddDomainEvent", "RaiseDomainEvent", "AddEvent"
+        };
+
+        // `_events.Add(new X(..))`, `_domainEvents.Enqueue(..)`: an aggregate collecting its events to be dispatched later.
+        // Only counted when the receiver's name mentions "event", so `_items.Add(..)` or `repository.Add(..)` is ignored.
+        private static readonly HashSet<string> EventCollectionVerbs = new(StringComparer.Ordinal)
+        {
+            "Add", "Enqueue", "Append", "Push"
         };
 
         private static readonly HashSet<string> SubscribeVerbs = new(StringComparer.Ordinal)
@@ -77,7 +104,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         // ------------------------------------------------------------ helpers shared with the identifier
 
-        /// <summary>True when the evidence alone is enough to classify the type as a DomainEvent.</summary>
+        /// <summary>True when the evidence contains one of the <see cref="Strong"/> kinds.</summary>
         public static bool IsStrong(DomainEventEvidence evidence) => (evidence & Strong) != 0;
 
         /// <summary>Naming rule shared with DomainModelSignalExtractor.HasEventName.</summary>
@@ -101,7 +128,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             CollectDetailed(trees).ToDictionary(kv => kv.Key, kv => kv.Value.Evidence, StringComparer.Ordinal);
 
         /// <summary>
-        /// Pass 1 with relations: every domain event plus its publishers and subscribers (for C9).
+        /// Pass 1, run once before classification: every type used as an event, with its publishers and subscribers.
+        /// A publisher is a class that publishes the type through a publish mechanism; creating an object alone
+        /// is not publishing it.
         /// </summary>
         public static IReadOnlyDictionary<string, DomainEventInfo> CollectDetailed(IEnumerable<SyntaxTree> trees)
         {
@@ -134,10 +163,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 if (info != null) info.Evidence |= e;
             }
 
-            // Creation sites are only meaningful once we know which types are events, so keep them for later.
-            var creations = new List<(string eventType, string mechanism, SyntaxNode node)>();
             var publishers = new List<(string eventType, string mechanism, SyntaxNode node, string? typeName)>();
-            var subscribers = new List<(string eventType, string mechanism, SyntaxNode node, string? typeName)>();
+            var subscribers = new List<(string eventType, string mechanism, SyntaxNode node, string? typeName, bool viaMessageHandler)>();
 
             // C# `event` members: member name -> event types carried by its delegate
             var eventMembers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -171,7 +198,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                     if (verb is null) continue;
                     if (verb.EndsWith("Async", StringComparison.Ordinal)) verb = verb[..^"Async".Length];
 
-                    if (PublishVerbs.Contains(verb))
+                    bool publishes = PublishVerbs.Contains(verb) ||
+                                     (EventCollectionVerbs.Contains(verb) && MentionsEvent(receiver));
+                    if (publishes)
                     {
                         string how = $"{(receiver != null ? receiver + "." : "")}{verb}(...)";
                         foreach (var t in typeArgs)
@@ -196,7 +225,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                         // Subscribe<X>(new Handler()): the handler class is the subscriber (found below via its interface).
                         bool passesHandlerInstance = inv.ArgumentList.Arguments.Any(a => a.Expression is ObjectCreationExpressionSyntax);
                         if (!passesHandlerInstance)
-                            subscribers.Add((ev, $"registers callback via {receiver}.{verb}<{ev}>()", inv, null));
+                            subscribers.Add((ev, $"registers callback via {receiver}.{verb}<{ev}>()", inv, null, false));
                     }
                     else if (eventMembers.TryGetValue(verb, out var evs) && receiver is null or ThisExpressionSyntax)
                     {
@@ -222,12 +251,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                     };
                     if (member != null && eventMembers.TryGetValue(member, out var evs))
                         foreach (var ev in evs)
-                            subscribers.Add((ev, $"subscribes with '{asg.Left} +='", asg, null));
+                            subscribers.Add((ev, $"subscribes with '{asg.Left} +='", asg, null, false));
                 }
-
-                // ---- Every `new X(...)`: becomes a publisher if X turns out to be an event
-                foreach (var oc in root.DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
-                    creations.Add((SimpleName(oc.Type), "creates the event", oc));
 
                 // ---- Type declarations: handler interfaces (subscribers), markers, attributes, namespace
                 foreach (var type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
@@ -242,12 +267,12 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                             if (EventHandlerInterfaces.Contains(g.Identifier.Text))
                             {
                                 AddEvidence(first, DomainEventEvidence.Handled);
-                                subscribers.Add((first, $"implements {g}", type, self));
+                                subscribers.Add((first, $"implements {g}", type, self, false));
                             }
                             else if (MessageHandlerInterfaces.Contains(g.Identifier.Text))
                             {
                                 AddEvidence(first, DomainEventEvidence.HandledAsMessage);
-                                subscribers.Add((first, $"implements {g}", type, self));
+                                subscribers.Add((first, $"implements {g}", type, self, true));
                             }
                         }
                     }
@@ -271,19 +296,11 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 }
             }
 
-            // ---- Attach relations, now that we know which types are events
-            foreach (var (ev, how, node) in creations)
-            {
-                if (!infos.ContainsKey(ev)) continue;
-                // A creation that is already recorded with a more specific mechanism adds nothing.
-                bool alreadyCovered = publishers.Any(p => p.eventType == ev && p.node.Span.Contains(node.Span));
-                if (!alreadyCovered) publishers.Add((ev, how, node, null));
-            }
-
+            // ---- Attach publishers and subscribers to the types they publish or subscribe to
             foreach (var (ev, how, node, typeName) in publishers)
-                AddParticipant(infos, ev, how, node, typeName, isPublisher: true);
-            foreach (var (ev, how, node, typeName) in subscribers)
-                AddParticipant(infos, ev, how, node, typeName, isPublisher: false);
+                AddParticipant(infos, ev, how, node, typeName, isPublisher: true, viaMessageHandler: false);
+            foreach (var (ev, how, node, typeName, viaMessageHandler) in subscribers)
+                AddParticipant(infos, ev, how, node, typeName, isPublisher: false, viaMessageHandler);
 
             return infos;
         }
@@ -291,14 +308,14 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         // ------------------------------------------------------------ relations
 
         private static void AddParticipant(Dictionary<string, DomainEventInfo> infos, string ev, string how,
-                                           SyntaxNode node, string? typeName, bool isPublisher)
+                                           SyntaxNode node, string? typeName, bool isPublisher, bool viaMessageHandler)
         {
             if (!infos.TryGetValue(ev, out var info)) return;
 
             typeName ??= node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>()?.Identifier.Text ?? "<top-level>";
-            if (typeName == ev) return; // the event class creating itself (factory/With) is not a publisher
+            if (typeName == ev) return; // the event class referring to itself (factory/With) is not a participant
 
-            var p = new EventParticipant(typeName, how, MemberName(node), Location(node));
+            var p = new EventParticipant(typeName, how, MemberName(node), Location(node), viaMessageHandler);
             var list = isPublisher ? info.Publishers : info.Subscribers;
             if (!list.Any(x => x.TypeName == p.TypeName && x.Mechanism == p.Mechanism && x.Member == p.Member))
                 list.Add(p);
@@ -363,6 +380,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             var receiver = (e as MemberAccessExpressionSyntax)?.Expression;
             return (name.Identifier.Text, typeArgs, receiver);
         }
+
+        private static bool MentionsEvent(ExpressionSyntax? receiver) =>
+            receiver != null && receiver.ToString().Contains("event", StringComparison.OrdinalIgnoreCase);
 
         private static bool LooksLikeEventInfrastructure(ExpressionSyntax? receiver)
         {

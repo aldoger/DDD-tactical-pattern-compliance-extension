@@ -23,6 +23,11 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         DomainEventEvidence EventEvidence,  // all evidence collected project-wide by DomainEventTypeCollector
         bool HasEventName,                  // class name ends with "Event" (e.g. OrderPlacedEvent)
         bool HasOccurrenceTime,             // DateTime/DateTimeOffset state member (OccurredOn, Timestamp, ...)
+        bool HasIdMember,                   // field/property/record parameter named Id or ending in "Id" (OrderId, CustomerId)
+        bool IsImmutableOrSetOnce,          // >=1 state member; each immutable, or a private setter/field assigned only in constructors
+        bool HasPublisher,                  // some class publishes this type (DomainEventTypeCollector)
+        bool HasSubscriber,                 // some class subscribes to or handles this type (IHandleMessages<T> alone excluded)
+        bool IsMarkedAsEvent,               // implements IDomainEvent / IEvent / INotification or derives from an event base class
         bool IsStateless,                   // no instance state besides injected dependencies
         int DomainTypesInPublicParams,      // distinct domain types in public method parameters
         bool ImplementsRepositoryInterface,
@@ -37,7 +42,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
     public static class DomainModelSignalExtractor
     {
-        private readonly record struct StateMember(string Name, string TypeName, bool Mutable, bool Injected);
+        // SetOnce: mutable by declaration (private set, non-readonly private field) but only assigned in constructors.
+        private readonly record struct StateMember(string Name, string TypeName, bool Mutable, bool Injected, bool SetOnce = false);
 
         private static readonly HashSet<string> CrudVerbs = new(StringComparer.Ordinal)
         {
@@ -71,6 +77,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         {
             string ownName = type.Identifier.Text;
             var evidence = DomainEventTypeCollector.EvidenceFor(domainEvents, ownName);
+            var eventInfo = DomainEventTypeCollector.InfoFor(domainEvents, ownName);   // publishers and subscribers, found first
 
             var state = GetStateMembers(type).ToList();
             var publicMethods = GetPublicMethods(type).ToList();
@@ -117,6 +124,11 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 EventEvidence: evidence,
                 HasEventName: DomainEventTypeCollector.HasEventName(ownName),
                 HasOccurrenceTime: state.Any(s => TemporalTypes.Contains(s.TypeName)),
+                HasIdMember: state.Any(s => s.Name == "Id" || s.Name.EndsWith("Id", StringComparison.Ordinal)),
+                IsImmutableOrSetOnce: state.Count > 0 && state.All(s => !s.Mutable || s.SetOnce),
+                HasPublisher: eventInfo?.HasPublisher ?? false,
+                HasSubscriber: eventInfo?.HasSubscriber ?? false,
+                IsMarkedAsEvent: evidence.HasFlag(DomainEventEvidence.MarkerType),
                 IsStateless: stateless,
                 DomainTypesInPublicParams: domainTypes,
                 ImplementsRepositoryInterface: repoInterface,
@@ -186,12 +198,16 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 bool isAuto = accessors.Any(a => a.Body == null && a.ExpressionBody == null);
                 if (!isAuto) continue;                                               // explicit bodies => computed
 
-                bool hasSet = accessors.Any(a => a.IsKind(SyntaxKind.SetAccessorDeclaration));
+                var setter = accessors.FirstOrDefault(a => a.IsKind(SyntaxKind.SetAccessorDeclaration));
+                bool hasSet = setter != null;
                 bool collection = IsMutableCollection(p.Type);
                 string tn = TypeName(p.Type);
                 bool injected = !hasSet && !collection && LooksLikeDependency(tn);
+                bool setOnce = hasSet && !collection &&
+                               setter!.Modifiers.Any(SyntaxKind.PrivateKeyword) &&
+                               !AssignedOutsideConstructors(type, p.Identifier.Text);
 
-                yield return new StateMember(p.Identifier.Text, tn, hasSet || collection, injected);
+                yield return new StateMember(p.Identifier.Text, tn, hasSet || collection, injected, setOnce);
             }
 
             foreach (var f in type.Members.OfType<FieldDeclarationSyntax>())
@@ -202,12 +218,45 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 bool collection = IsMutableCollection(f.Declaration.Type);
                 string tn = TypeName(f.Declaration.Type);
                 bool injected = readOnly && !collection && LooksLikeDependency(tn);
+                bool isPrivate = !f.Modifiers.Any(m => m.IsKind(SyntaxKind.PublicKeyword) ||
+                                                       m.IsKind(SyntaxKind.ProtectedKeyword) ||
+                                                       m.IsKind(SyntaxKind.InternalKeyword));
 
                 foreach (var v in f.Declaration.Variables)
-                    yield return new StateMember(v.Identifier.Text, tn, !readOnly || collection, injected);
+                {
+                    bool setOnce = !readOnly && !collection && isPrivate &&
+                                   !AssignedOutsideConstructors(type, v.Identifier.Text);
+                    yield return new StateMember(v.Identifier.Text, tn, !readOnly || collection, injected, setOnce);
+                }
             }
         }
 
+
+        // True if `member` (or `this.member`) of this type is assigned, incremented or decremented anywhere
+        // outside its constructors. Object initializers (`new X { Member = .. }`) target another object and are skipped.
+        private static bool AssignedOutsideConstructors(TypeDeclarationSyntax type, string member)
+        {
+            static bool Targets(ExpressionSyntax e, string name) =>
+                (e is IdentifierNameSyntax id && id.Identifier.Text == name) ||
+                (e is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } ma && ma.Name.Identifier.Text == name);
+
+            foreach (var node in type.DescendantNodes())
+            {
+                ExpressionSyntax? target = node switch
+                {
+                    AssignmentExpressionSyntax a when a.Parent is not InitializerExpressionSyntax => a.Left,
+                    PrefixUnaryExpressionSyntax pre when pre.IsKind(SyntaxKind.PreIncrementExpression) ||
+                                                         pre.IsKind(SyntaxKind.PreDecrementExpression) => pre.Operand,
+                    PostfixUnaryExpressionSyntax post when post.IsKind(SyntaxKind.PostIncrementExpression) ||
+                                                           post.IsKind(SyntaxKind.PostDecrementExpression) => post.Operand,
+                    _ => null
+                };
+                if (target is null || !Targets(target, member)) continue;
+                if (node.FirstAncestorOrSelf<TypeDeclarationSyntax>() != type) continue;      // nested type
+                if (node.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is null) return true;
+            }
+            return false;
+        }
 
         private static bool IsMutableCollection(TypeSyntax t) =>
             t is ArrayTypeSyntax || MutableCollections.Contains(TypeName(t));
