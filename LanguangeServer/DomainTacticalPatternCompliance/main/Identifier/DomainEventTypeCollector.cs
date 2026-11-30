@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -9,11 +8,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace DomainTacticalPatternCompliance.main.Identifier
 {
-    /// <summary>
-    /// How a type takes part in domain events, found project-wide BEFORE classification.
-    /// The same pass records the publishers and subscribers of each type (Millett &amp; Tune, ch. 18):
-    /// they are characteristics of the domain event pattern and are needed again for constraint C9.
-    /// </summary>
     [Flags]
     public enum DomainEventEvidence
     {
@@ -31,11 +25,11 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
     /// <summary>
     /// One class taking part in a domain event: a publisher or a subscriber.
-    /// <paramref name="Mechanism"/> says HOW it was recognised, <paramref name="Location"/> is file:line.
+    /// <paramref name="Mechanism"/> says HOW it was recognised.
     /// </summary>
     /// <paramref name="ViaMessageHandler"/> marks a subscriber found only through NServiceBus IHandleMessages&lt;T&gt;,
     /// which handles commands as well as events.
-    public sealed record EventParticipant(string TypeName, string Mechanism, string? Member, string Location,
+    public sealed record EventParticipant(string TypeName, string Mechanism, string? Member,
                                           bool ViaMessageHandler = false);
 
     public sealed class DomainEventInfo
@@ -315,7 +309,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             typeName ??= node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>()?.Identifier.Text ?? "<top-level>";
             if (typeName == ev) return; // the event class referring to itself (factory/With) is not a participant
 
-            var p = new EventParticipant(typeName, how, MemberName(node), Location(node), viaMessageHandler);
+            var p = new EventParticipant(typeName, how, MemberName(node), viaMessageHandler);
             var list = isPublisher ? info.Publishers : info.Subscribers;
             if (!list.Any(x => x.TypeName == p.TypeName && x.Mechanism == p.Mechanism && x.Member == p.Member))
                 list.Add(p);
@@ -330,13 +324,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             EventDeclarationSyntax e => e.Identifier.Text,
             _ => null
         };
-
-        private static string Location(SyntaxNode node)
-        {
-            var span = node.GetLocation().GetLineSpan();
-            var file = string.IsNullOrEmpty(span.Path) ? "" : Path.GetFileName(span.Path) + ":";
-            return $"{file}{span.StartLinePosition.Line + 1}";
-        }
 
         private static IEnumerable<(TypeSyntax type, IReadOnlyList<string> names, SyntaxNode node)> EventMemberDeclarations(SyntaxNode root)
         {

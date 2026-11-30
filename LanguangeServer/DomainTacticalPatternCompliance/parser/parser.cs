@@ -262,24 +262,33 @@ global using global::System.Threading.Tasks;
             "DateTime", "DateTimeOffset", "TimeSpan", "DateOnly", "TimeOnly"
         };
 
-        public bool IsTemporalSyntax(PropertyDeclarationSyntax prop)
+        public bool IsTemporalSyntax(MemberDeclarationSyntax member)
         {
-            var type = prop.Type;
+            var type = member switch
+            {
+                PropertyDeclarationSyntax prop => prop.Type,               // public DateTime Foo { get; set; }
+                FieldDeclarationSyntax field => field.Declaration.Type,  // private DateTime _foo;
+                _ => null
+            };
 
+            return type is not null && IsTemporalType(type);
+        }
+
+        private bool IsTemporalType(TypeSyntax type)
+        {
             // unwrap DateTime?
             if (type is NullableTypeSyntax nullable)
                 type = nullable.ElementType;
 
             var name = type switch
             {
-                IdentifierNameSyntax id => id.Identifier.Text,                 // DateTime
-                QualifiedNameSyntax q => q.Right.Identifier.Text,            // System.DateTime
-                AliasQualifiedNameSyntax a => a.Name.Identifier.Text,          // global::System.DateTime
+                IdentifierNameSyntax id => id.Identifier.Text,         // DateTime
+                QualifiedNameSyntax q => q.Right.Identifier.Text,    // System.DateTime
+                AliasQualifiedNameSyntax a => a.Name.Identifier.Text,     // global::DateTime
                 _ => null
             };
 
             return name is not null && TemporalNames.Contains(name);
         }
-
     }
 }

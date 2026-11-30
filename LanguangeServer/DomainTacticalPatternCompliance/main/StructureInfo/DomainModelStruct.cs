@@ -64,7 +64,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
     public class DomainEvent : DomainModelStruct
     {
         public ClassStructureInfo? ClassInfo;
-
         public List<EventParticipant> Publishers { get; } = new();
         public List<EventParticipant> Subscribers { get; } = new();
 

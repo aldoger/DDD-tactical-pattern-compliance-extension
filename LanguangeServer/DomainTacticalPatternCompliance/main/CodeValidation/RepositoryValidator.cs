@@ -1,5 +1,4 @@
-﻿using DomainTacticalPatternCompliance.main.Identifier;
-using DomainTacticalPatternCompliance.main.StructureInfo;
+﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.parser;
 using System;
 using System.Collections.Generic;

@@ -34,6 +34,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (Util.Util.ContainsId(property.Identifier.Text)) return true;
             }
+            var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                foreach (var f in field.Declaration.Variables)
+                {
+                    if (Util.Util.ContainsId(f.Identifier.Text)) return true;
+                }
+            }
             return false;
         }
 
@@ -46,6 +54,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (Util.Util.ContainsId(property.Identifier.Text)) totalIdProperties++;
             }
+            var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                foreach (var f in field.Declaration.Variables)
+                {
+                    if (Util.Util.ContainsId(f.Identifier.Text)) totalIdProperties++;
+                }
+            }
             return totalIdProperties > 0;
         }
 
@@ -56,6 +72,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             foreach(var property in properties)
             {
                 if (parser.IsTemporalSyntax(property)) return true;
+            }
+            var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                if (parser.IsTemporalSyntax(field)) return true;
             }
             return false;
         }
@@ -68,12 +89,17 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (!parser.IsPropertyImmutable(property)) return false;
             }
+            var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                if (!parser.IsFieldImmutable(field)) return false;
+            }
             return true;
         }
 
         private bool ValidateConstraintC9(DomainEvent de)
         {
-            // TODO: on progress for implementation
+            
             return true;
         }
     }

@@ -132,7 +132,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
                         double score = 0;
                         if (s.HasIdentity) score += 3;
-                        if (!s.AllStateReadOnly) score += 3;
+                        if (!s.IsImmutableOrSetOnce) score += 3;
                         if (entityStereotype) score += 3;
                         if (entityStereotype && !s.HasIdentity)
                             score += s.HasStructuralEquality ? -3 : 1;
@@ -157,7 +157,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                             score -= 3;
                         return score + (Has(ClassStereotype.DataProvider) || Has(ClassStereotype.DataClass) ? 3 : 0)
                              + (s.HasStructuralEquality ? 3 : 0)
-                             + (s.AllStateReadOnly ? 2 : 0)
+                             + (s.IsImmutableOrSetOnce ? 2 : 0)
                              + (s.SelfReturningMethods > 0 ? 1 : 0);
                     }
 

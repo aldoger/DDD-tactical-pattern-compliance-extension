@@ -16,10 +16,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
     public sealed record DomainModelSignals(
         bool HasIdentity,                   // variable member id for entity and domain events
         int StateMemberCount,               // instance fields / auto-properties / record parameters
-        bool AllStateReadOnly,              // >=1 state member and all immutable (get-only/init/readonly, non-collection)
         bool HasStructuralEquality,         // record, struct, IEquatable<T>, or BOTH Equals and GetHashCode overridden for value object
-        bool HasEventKeyword,               // type is the payload of a C# `event` (EventHandler<T>, Action<T>, custom delegate)
-        bool HasEventRegisterAndRaiseMethod, // type is raised/published or registered/subscribed somewhere (Udi Dahan static DomainEvents class)
         DomainEventEvidence EventEvidence,  // all evidence collected project-wide by DomainEventTypeCollector
         bool HasEventName,                  // class name ends with "Event" (e.g. OrderPlacedEvent)
         bool HasOccurrenceTime,             // DateTime/DateTimeOffset state member (OccurredOn, Timestamp, ...)
@@ -68,7 +65,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         private static readonly HashSet<string> TemporalTypes = new(StringComparer.Ordinal)
         {
-            "DateTime", "DateTimeOffset", "DateOnly"
+            "DateTime", "DateTimeOffset", "TimeSpan", "DateOnly", "TimeOnly"
         };
 
         public static DomainModelSignals Extract(
@@ -82,7 +79,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             var state = GetStateMembers(type).ToList();
             var publicMethods = GetPublicMethods(type).ToList();
 
-            bool allReadOnly = state.Count > 0 && state.All(s => !s.Mutable);
             bool stateless = state.All(s => s.Injected);
 
             int domainTypes = publicMethods
@@ -117,10 +113,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return new DomainModelSignals(
                 HasIdentity: HasIdentity(type, ownName),
                 StateMemberCount: state.Count,
-                AllStateReadOnly: allReadOnly,
                 HasStructuralEquality: HasStructuralEquality(type),
-                HasEventKeyword: evidence.HasFlag(DomainEventEvidence.NativeEvent),
-                HasEventRegisterAndRaiseMethod: (evidence & (DomainEventEvidence.Raised | DomainEventEvidence.Subscribed)) != 0,
                 EventEvidence: evidence,
                 HasEventName: DomainEventTypeCollector.HasEventName(ownName),
                 HasOccurrenceTime: state.Any(s => TemporalTypes.Contains(s.TypeName)),

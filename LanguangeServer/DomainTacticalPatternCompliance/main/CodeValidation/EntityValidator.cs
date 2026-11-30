@@ -28,6 +28,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if(Util.Util.ContainsId(property.Identifier.Text)) return true;
             }
+            var fields = parser.GetFields(entity.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                foreach (var f in field.Declaration.Variables)
+                {
+                    if (Util.Util.ContainsId(f.Identifier.Text)) return true;
+                }
+            }
             return false;
         }
 
@@ -39,6 +47,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             foreach (var property in properties)
             {
                 if(Util.Util.ContainsId(property.Identifier.Text)) countPropertyId++;
+            }
+            var fields = parser.GetFields(entity.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                foreach (var f in field.Declaration.Variables)
+                {
+                    if (Util.Util.ContainsId(f.Identifier.Text)) countPropertyId++;
+                }
             }
             return countPropertyId > 0;
         }

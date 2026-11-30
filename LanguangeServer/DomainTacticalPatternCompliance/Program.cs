@@ -461,7 +461,6 @@ namespace DomainTacticalPatternCompliance
 
             DomainModelList domainModelList = new DomainModelList();
 
-            // Pass 1: once for the whole project. DomainEventInfo = evidence + publishers + subscribers (C9).
             var domainEvents = DomainEventTypeCollector.CollectDetailed(parser.SyntaxTrees);
 
             foreach (var c in classStructureInfoList.Classes)
