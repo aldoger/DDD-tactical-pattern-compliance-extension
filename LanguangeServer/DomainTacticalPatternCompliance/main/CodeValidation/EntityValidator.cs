@@ -13,40 +13,51 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             Entity entity = (Entity)domainModel;
-            bool c1 = ValidateConstraintC1(entity);
-            bool c2 = ValidateConstraintC2(entity);
-
-            if (!c1) Util.Util.AddViolation(vlist, entity.Name, Constraint.CONSTRAINT_C1);
-            if (!c2) Util.Util.AddViolation(vlist, entity.Name, Constraint.CONSTRAINT_C2);
+            ValidateConstraintC1(entity);
+            ValidateConstraintC2(entity);
         }
 
-        private bool ValidateConstraintC1(Entity entity)
+        private string WriteViolationDetailC1(string className)
         {
-            if (entity.ClassInfo == null) return false;
+            return $"Entity {className} does not have a property or field that contains 'Id' in its name, so it has no identity to distinguish it from other entities";
+        }
+
+        private string WriteViolationDetailC2(string className)
+        {
+            return $"Entity {className} does not have a property or field that contains 'Id' in its name, so its identity is not composed of its own attributes";
+        }
+
+        private void ValidateConstraintC1(Entity entity)
+        {
+            if (entity.ClassInfo == null) return;
             var properties = parser.GetProperties(entity.ClassInfo.ClassDeclaration);
-            foreach(var property in properties)
+            foreach (var property in properties)
             {
-                if(Util.Util.ContainsId(property.Identifier.Text)) return true;
+                if (Util.Util.ContainsId(property.Identifier.Text)) return;
             }
             var fields = parser.GetFields(entity.ClassInfo.ClassDeclaration);
             foreach (var field in fields)
             {
                 foreach (var f in field.Declaration.Variables)
                 {
-                    if (Util.Util.ContainsId(f.Identifier.Text)) return true;
+                    if (Util.Util.ContainsId(f.Identifier.Text)) return;
                 }
             }
-            return false;
+            Util.Util.WriteViolation(
+                entity.ClassInfo.ClassName,
+                Constraint.CONSTRAINT_C1,
+                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C1),
+                WriteViolationDetailC1(entity.ClassInfo.ClassName));
         }
 
-        private bool ValidateConstraintC2(Entity entity)
+        private void ValidateConstraintC2(Entity entity)
         {
+            if (entity.ClassInfo == null) return;
             var countPropertyId = 0;
-            if (entity.ClassInfo == null) return false;
             var properties = parser.GetProperties(entity.ClassInfo.ClassDeclaration);
             foreach (var property in properties)
             {
-                if(Util.Util.ContainsId(property.Identifier.Text)) countPropertyId++;
+                if (Util.Util.ContainsId(property.Identifier.Text)) countPropertyId++;
             }
             var fields = parser.GetFields(entity.ClassInfo.ClassDeclaration);
             foreach (var field in fields)
@@ -56,7 +67,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     if (Util.Util.ContainsId(f.Identifier.Text)) countPropertyId++;
                 }
             }
-            return countPropertyId > 0;
+            if (countPropertyId == 0)
+            {
+                Util.Util.WriteViolation(
+                    entity.ClassInfo.ClassName,
+                    Constraint.CONSTRAINT_C2,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C2),
+                    WriteViolationDetailC2(entity.ClassInfo.ClassName));
+            }
         }
     }
 }

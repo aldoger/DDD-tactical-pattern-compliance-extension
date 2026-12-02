@@ -1,4 +1,5 @@
-﻿using DomainTacticalPatternCompliance.main.StructureInfo;
+﻿using DomainTacticalPatternCompliance.main.Identifier;
+using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.parser;
 using System;
 using System.Collections.Generic;
@@ -10,22 +11,34 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
     {
         public RepositoryValidator(Parser par) : base(par)
         { }
+
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             Repository rp = (Repository)domainModel;
-            bool c12 = ValidateConstraintC12(rp, domainList);
-            bool c13 = ValidateConstraintC13(rp);
-            bool c14 = ValidateConstraintC14(rp, domainList);
-
-            if (!c12) Util.Util.AddViolation(vlist, rp.ClassInfo.ClassName, Constraint.CONSTRAINT_C12);
-            if (!c13) Util.Util.AddViolation(vlist, rp.ClassInfo.ClassName, Constraint.CONSTRAINT_C13);
-            if (!c14) Util.Util.AddViolation(vlist, rp.ClassInfo.ClassName, Constraint.CONSTRAINT_C14);
+            ValidateConstraintC12(rp, domainList);
+            ValidateConstraintC13(rp);
+            ValidateConstraintC14(rp, domainList);
         }
 
-        private bool ValidateConstraintC12(Repository rp, DomainModelList domainList)
+        private string WriteViolationDetailC12(string className)
         {
+            return $"Repository {className} does not have a method that takes or returns an entity, value object, or aggregate root, so it does not specify the object it accesses";
+        }
+
+        private string WriteViolationDetailC13(string className, string memberName)
+        {
+            return $"Repository {className} has a property or field called {memberName}, but a repository should not have attributes of its own";
+        }
+
+        private string WriteViolationDetailC14(string className, string otherPatterns)
+        {
+            return $"Repository {className} is also designed as {otherPatterns}, but a repository should not be designed as other patterns at the same time";
+        }
+
+        private void ValidateConstraintC12(Repository rp, DomainModelList domainList)
+        {
+            if (rp.ClassInfo == null) return;
             var found = new HashSet<string>();
-            if (rp.ClassInfo == null) return false;
 
             foreach (var method in rp.ClassInfo.Methods)
             {
@@ -42,25 +55,62 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                         found.Add(name);
                 }
             }
-            return found.Count > 0;
+
+            if (found.Count == 0)
+            {
+                Util.Util.WriteViolation(
+                    rp.ClassInfo.ClassName,
+                    Constraint.CONSTRAINT_C12,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C12),
+                    WriteViolationDetailC12(rp.ClassInfo.ClassName));
+            }
         }
 
-        private bool ValidateConstraintC13(Repository rp)
+        private void ValidateConstraintC13(Repository rp)
         {
-            if (rp.ClassInfo == null) return false;
+            if (rp.ClassInfo == null) return;
             var properties = parser.GetProperties(rp.ClassInfo.ClassDeclaration);
-            if (properties.Count() > 0) return false;
+            foreach (var property in properties)
+            {
+                Util.Util.WriteViolation(
+                    rp.ClassInfo.ClassName,
+                    Constraint.CONSTRAINT_C13,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C13),
+                    WriteViolationDetailC13(rp.ClassInfo.ClassName, property.Identifier.Text));
+            }
             var fields = parser.GetFields(rp.ClassInfo.ClassDeclaration);
-            if (fields.Count() > 0) return false;
-            return true;
+            foreach (var field in fields)
+            {
+                foreach (var f in field.Declaration.Variables)
+                {
+                    Util.Util.WriteViolation(
+                        rp.ClassInfo.ClassName,
+                        Constraint.CONSTRAINT_C13,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C13),
+                        WriteViolationDetailC13(rp.ClassInfo.ClassName, f.Identifier.Text));
+                }
+            }
         }
 
-        private bool ValidateConstraintC14(Repository rp, DomainModelList domainList)
+        private void ValidateConstraintC14(Repository rp, DomainModelList domainList)
         {
-            if (rp.ClassInfo == null) return false;
+            if (rp.ClassInfo == null) return;
             var domainModels = domainList.GetDomainModel(rp.ClassInfo.ClassName);
-            if (domainModels == null || domainModels.Count() > 1) return false;
-            return true;
+            if (domainModels == null || domainModels.Count() <= 1) return;
+
+            // the other patterns this class is also designed as, e.g. "Entity, DomainService"
+            var otherPatterns = domainModels
+                .Where(dm => !(dm is Repository))
+                .Select(dm => dm.GetType().Name)
+                .Distinct()
+                .ToList();
+            if (otherPatterns.Count == 0) return;
+
+            Util.Util.WriteViolation(
+                rp.ClassInfo.ClassName,
+                Constraint.CONSTRAINT_C14,
+                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
+                WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherPatterns)));
         }
     }
 }

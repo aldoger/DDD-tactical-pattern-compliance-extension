@@ -111,9 +111,9 @@ namespace DomainTacticalPatternCompliance.Util
             return sb.ToString();
         }
 
-        public static void AddViolation(ViolationList vlist, string className, Constraint constraint)
+        public static Violation WriteViolation(string className, Constraint constraint, string message, string detail)
         {
-            vlist.AddViolation(new Violation(className, constraint, ConstraintDescriptions.GetDescription(constraint)));
+            return new Violation(className, constraint, message, detail);
         }
     }
 }

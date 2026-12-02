@@ -10,31 +10,68 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
     {
         public DomainServiceValidator(Parser par) : base(par)
         { }
+
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             DomainService ds = (DomainService)domainModel;
-            bool c10 = ValidateConstraintC10(ds);
-            bool c11 = ValidateConstraintC11(ds, domainList);
-
-            if (!c10) Util.Util.AddViolation(vlist, ds.Name, Constraint.CONSTRAINT_C10);
-            if (!c11) Util.Util.AddViolation(vlist, ds.Name, Constraint.CONSTRAINT_C11);
+            ValidateConstraintC10(ds);
+            ValidateConstraintC11(ds, domainList);
         }
 
-        private bool ValidateConstraintC10(DomainService ds)
+        private string WriteViolationDetailC10(string className, string memberName)
         {
-            if (ds.ClassInfo == null) return false;
-            var properties = parser.GetProperties(ds.ClassInfo.ClassDeclaration);
-            if (properties.Count() > 0) return false;
-            var fields = parser.GetFields(ds.ClassInfo.ClassDeclaration);
-            if(fields.Count() > 0) return false;
-            return true;
+            return $"Domain Service {className} has a property or field called {memberName} that holds state, which violates the stateless constraint";
         }
 
-        private bool ValidateConstraintC11(DomainService ds, DomainModelList domainModelList)
+        private string WriteViolationDetailC11(string className, string otherPatterns)
+        {
+            return $"Domain Service {className} is also designed as {otherPatterns}, but a domain service should not be designed as other patterns at the same time";
+        }
+
+        private void ValidateConstraintC10(DomainService ds)
+        {
+            if (ds.ClassInfo == null) return;
+            var properties = parser.GetProperties(ds.ClassInfo.ClassDeclaration);
+            foreach (var property in properties)
+            {
+                Util.Util.WriteViolation(
+                    ds.ClassInfo.ClassName,
+                    Constraint.CONSTRAINT_C10,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C10),
+                    WriteViolationDetailC10(ds.ClassInfo.ClassName, property.Identifier.Text));
+            }
+            var fields = parser.GetFields(ds.ClassInfo.ClassDeclaration);
+            foreach (var field in fields)
+            {
+                foreach (var f in field.Declaration.Variables)
+                {
+                    Util.Util.WriteViolation(
+                        ds.ClassInfo.ClassName,
+                        Constraint.CONSTRAINT_C10,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C10),
+                        WriteViolationDetailC10(ds.ClassInfo.ClassName, f.Identifier.Text));
+                }
+            }
+        }
+
+        private void ValidateConstraintC11(DomainService ds, DomainModelList domainModelList)
         {
             var domainModels = domainModelList.GetDomainModel(ds.Name);
-            if (domainModels.Count() > 1) return false;
-            return true;
+            if (domainModels == null || domainModels.Count() <= 1) return;
+
+            // the other patterns this class is also designed as, e.g. "Entity, Repository"
+            var otherPatterns = domainModels
+                .Where(dm => !(dm is DomainService))
+                .Select(dm => dm.GetType().Name)
+                .Distinct()
+                .ToList();
+            if (otherPatterns.Count == 0) return;
+
+            Util.Util.WriteViolation(
+                ds.Name,
+                Constraint.CONSTRAINT_C11,
+                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C11),
+                WriteViolationDetailC11(ds.Name, string.Join(", ", otherPatterns)));
         }
     }
 }

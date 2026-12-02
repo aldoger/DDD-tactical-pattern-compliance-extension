@@ -11,20 +11,26 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public string ClassName { get; }    
         public Constraint Constraint { get; }
         public string Message { get; }
+        public string Detail { get; }
         public Violation(
             string className,
             Constraint constraint, 
-            string message
+            string message,
+            string detail
         )
         {
             ClassName = className;
             Constraint = constraint;
             Message = message;
+            Detail = detail;
         }
 
         public override string ToString()
         {
-            return $"Class: {ClassName} violates constraint: {(int)Constraint}. Description: {Message}";
+            return $"Class: {ClassName} " +
+                $"violates constraint: {(int)Constraint}. " +
+                $"Description: {Message}" +
+                $"Detail: {Detail}";
         }
     }
 
@@ -36,5 +42,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         {
             Violations.Add(violation);
         }
+
+        
     }
 }
