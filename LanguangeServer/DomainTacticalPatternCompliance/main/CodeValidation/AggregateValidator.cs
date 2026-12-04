@@ -1,5 +1,4 @@
-﻿using System;
-using DomainTacticalPatternCompliance.main.StructureInfo;
+﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.Main.Identifier;
 using System.Linq;
 
@@ -33,20 +32,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             // Validate constraint C20
             foreach (var aggregate in aggResults.StrictAggregates)
             {
-                if (!ValidateConstraintC20(aggregate))
-                {
-                    // need modify name of aggregate to be more descriptive, like AggregateRootName
-                    Util.Util.AddViolation(vlist, aggregate.Root, Constraint.CONSTRAINT_C20);
-                }
+                ValidateConstraintC20(aggregate, vlist);
             }
 
             // Validate constraint C21
             foreach (var aggregate in aggResults.StrictAggregates)
             {
-                if(!ValidateConstraintC21(aggregate))
-                {
-                    Util.Util.AddViolation(vlist, aggregate.Root, Constraint.CONSTRAINT_C21);
-                }
+                ValidateConstraintC21(aggregate, vlist);
             }
 
             // Validate constraint C22
@@ -56,14 +48,85 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             ValidateConstraintC23(aggResults, vlist);
 
             // Validate constraint C24
+            foreach (var aggregate in aggResults.StrictAggregates)
+            {
+                ValidateConstraintC24(aggregate, vlist);
+            }
+        }
+
+        private string WriteViolationDetailC17(string rootName, string actualPattern)
+        {
+            return $"Aggregate root {rootName} is {actualPattern}, but an aggregate root must be an entity, which violates the aggregate root constraint";
+        }
+
+        private string WriteViolationDetailC18(string partName, string rootName, string actualPattern)
+        {
+            return $"Aggregate part {partName} of aggregate {rootName} is {actualPattern}, but an aggregate part must be an entity or a value object, which violates the aggregate part constraint";
+        }
+
+        private string WriteViolationDetailC19(string partName, string rootName, string outsideHolders)
+        {
+            return $"Aggregate part {partName} of aggregate {rootName} is held by {outsideHolders} from outside the aggregate, which violates the aggregate boundary constraint";
+        }
+
+        private string WriteViolationDetailC20(string aggregateName, int rootCount, string roots)
+        {
+            if (rootCount == 0)
+                return $"Aggregate {aggregateName} does not have an aggregate root, which violates the single aggregate root constraint";
+            return $"Aggregate {aggregateName} has {rootCount} aggregate roots ({roots}), which violates the single aggregate root constraint";
+        }
+
+        private string WriteViolationDetailC21(string aggregateName, bool hasRoot, int otherCount, string otherMembers)
+        {
+            if (!hasRoot)
+                return $"Aggregate {aggregateName} does not have an aggregate root, so its members are not organized as a root with its parts, which violates the aggregate member constraint";
+            if (otherCount == 1)
+                return $"Aggregate {aggregateName} has a member {otherMembers} that is neither its root nor an aggregate part, which violates the aggregate member constraint";
+            return $"Aggregate {aggregateName} has members {otherMembers} that are neither its root nor aggregate parts, which violates the aggregate member constraint";
+        }
+
+        private string WriteViolationDetailC22(string memberName, string rootName)
+        {
+            if (memberName == rootName)
+                return $"Aggregate root {rootName} is not created by any factory, which violates the aggregate creation constraint";
+            return $"Aggregate part {memberName} of aggregate {rootName} is not created by any factory, which violates the aggregate creation constraint";
+        }
+
+        private string WriteViolationDetailC23(string rootName)
+        {
+            return $"Aggregate root {rootName} is not accessed by any repository, which violates the aggregate access constraint";
+        }
+
+        private string WriteViolationDetailC24(string memberName, string rootName)
+        {
+            return $"Aggregate member {memberName} of aggregate {rootName} belongs to a different bounded context, which violates the aggregate bounded context constraint";
+        }
+
+        // "designed as ValueObject" or "not identified as any domain object"
+        private string DescribePattern(object domain)
+        {
+            return domain == null
+                ? "not identified as any domain object"
+                : $"designed as {domain.GetType().Name}";
+        }
+
+        // the root's name, or the member list when the aggregate has no root
+        private string AggregateName(AggregateCandidate aggregate)
+        {
+            return aggregate.Root ?? $"[{string.Join(", ", aggregate.Members)}]";
         }
 
         private void ValidateConstraintC17(AggregateCandidate aggregate, ViolationList vlist, DomainModelList domainList)
         {
+            if (aggregate.Root == null) return;   // a missing root is reported by C20
             var domain = domainList.GetDomainModelFirst(aggregate.Root);
             if (domain == null || domain is not Entity)
             {
-                Util.Util.AddViolation(vlist, aggregate.Root, Constraint.CONSTRAINT_C17);
+                vlist.AddViolation(new Violation(
+                    aggregate.Root,
+                    Constraint.CONSTRAINT_C17,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C17),
+                    WriteViolationDetailC17(aggregate.Root, DescribePattern(domain))));
             }
         }
 
@@ -75,7 +138,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var domain = domainList.GetDomainModelFirst(part);
                 if (domain is not Entity && domain is not ValueObject)
                 {
-                    Util.Util.AddViolation(vlist, part, Constraint.CONSTRAINT_C18);
+                    vlist.AddViolation(new Violation(
+                        part,
+                        Constraint.CONSTRAINT_C18,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C18),
+                        WriteViolationDetailC18(part, AggregateName(aggregate), DescribePattern(domain))));
                 }
             }
         }
@@ -86,30 +153,53 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
             foreach (var part in entityParts)
             {
-                // Ada entity di aggregate LAIN yang menyimpan part ini (sebagai objek atau ID)?
-                bool heldOutside = aggResult.EntityReferences.Any(r =>
-                    r.ToEntity == part && !aggregate.Entities.Contains(r.FromEntity));
+                // entities in OTHER aggregates that hold this part (as an object or as an ID)
+                var outsideHolders = aggResult.EntityReferences
+                    .Where(r => r.ToEntity == part && !aggregate.Entities.Contains(r.FromEntity))
+                    .Select(r => r.FromEntity)
+                    .Distinct()
+                    .ToList();
 
-                if (heldOutside)
+                if (outsideHolders.Count > 0)
                 {
-                    Util.Util.AddViolation(vlist, part, Constraint.CONSTRAINT_C19);
+                    vlist.AddViolation(new Violation(
+                        part,
+                        Constraint.CONSTRAINT_C19,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
+                        WriteViolationDetailC19(part, AggregateName(aggregate), string.Join(", ", outsideHolders))));
                 }
             }
         }
 
-        private bool ValidateConstraintC20(AggregateCandidate aggregate)
+        private void ValidateConstraintC20(AggregateCandidate aggregate, ViolationList vlist)
         {
             var roots = aggregate.MemberTypes.Where(a => a.Value == AggregateType.AGGREGATE_ROOT)
                 .Select(a => a.Key).ToList();
-            return roots.Count == 1;
+            if (roots.Count == 1) return;
+
+            var name = AggregateName(aggregate);
+            vlist.AddViolation(new Violation(
+                name,
+                Constraint.CONSTRAINT_C20,
+                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C20),
+                WriteViolationDetailC20(name, roots.Count, string.Join(", ", roots))));
         }
 
-        private bool ValidateConstraintC21(AggregateCandidate aggregate)
+        private void ValidateConstraintC21(AggregateCandidate aggregate, ViolationList vlist)
         {
-            return aggregate.Root != null &&
-                aggregate.Members
-                    .Where(m => m != aggregate.Root)
-                    .All(m => aggregate.TypeOf(m) == AggregateType.AGGREGATE_PART);
+            var otherMembers = aggregate.Members
+                .Where(m => m != aggregate.Root)
+                .Where(m => aggregate.TypeOf(m) != AggregateType.AGGREGATE_PART)
+                .ToList();
+            bool hasRoot = aggregate.Root != null;
+            if (hasRoot && otherMembers.Count == 0) return;
+
+            var name = AggregateName(aggregate);
+            vlist.AddViolation(new Violation(
+                name,
+                Constraint.CONSTRAINT_C21,
+                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C21),
+                WriteViolationDetailC21(name, hasRoot, otherMembers.Count, string.Join(", ", otherMembers))));
         }
 
         private void ValidateConstraintC22(AggregateIdentificationResult aggResult, ViolationList vlist)
@@ -118,9 +208,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             foreach (var aggregate in aggregates)
             {
                 var root = aggregate.Root;
-                if (aggResult.FactoriesCreating(root).Count == 0)
+                if (root != null && aggResult.FactoriesCreating(root).Count == 0)
                 {
-                    Util.Util.AddViolation(vlist, root, Constraint.CONSTRAINT_C22);
+                    vlist.AddViolation(new Violation(
+                        root,
+                        Constraint.CONSTRAINT_C22,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
+                        WriteViolationDetailC22(root, root)));
                 }
 
                 var parts = aggregate.Parts;
@@ -128,7 +222,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 {
                     if (aggResult.FactoriesCreating(part).Count == 0)
                     {
-                        Util.Util.AddViolation(vlist, part, Constraint.CONSTRAINT_C22);
+                        vlist.AddViolation(new Violation(
+                            part,
+                            Constraint.CONSTRAINT_C22,
+                            ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
+                            WriteViolationDetailC22(part, AggregateName(aggregate))));
                     }
                 }
             }
@@ -139,18 +237,38 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             foreach (var aggregate in aggResult.StrictAggregates)
             {
                 var root = aggregate.Root;
-                if (aggResult.RepositoriesAccessing(root).Count == 0)
-                    Util.Util.AddViolation(vlist, root, Constraint.CONSTRAINT_C23);
+                if (root != null && aggResult.RepositoriesAccessing(root).Count == 0)
+                {
+                    vlist.AddViolation(new Violation(
+                        root,
+                        Constraint.CONSTRAINT_C23,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C23),
+                        WriteViolationDetailC23(root)));
+                }
             }
         }
 
-        private bool ValidateConstraintC24(AggregateCandidate aggregate)
+        private void ValidateConstraintC24(AggregateCandidate aggregate, ViolationList vlist)
         {
-            /* 
+            /*
              The objects within an aggregate should not
              be crosscutting different bounded contexts.
              */
-            return true;
+            foreach (var member in aggregate.Members)
+            {
+                // TODO: bounded-context detection is not implemented yet.
+                // Set this to true when the member's bounded context differs from the root's.
+                bool inOtherBoundedContext = false;
+
+                if (inOtherBoundedContext)
+                {
+                    vlist.AddViolation(new Violation(
+                        member,
+                        Constraint.CONSTRAINT_C24,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C24),
+                        WriteViolationDetailC24(member, AggregateName(aggregate))));
+                }
+            }
         }
     }
 }

@@ -14,8 +14,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             Factory fc = (Factory)domainModel;
-            ValidateConstraintC15(fc, domainList);
-            ValidateConstraintC16(fc, domainList);
+            ValidateConstraintC15(fc, domainList, vlist);
+            ValidateConstraintC16(fc, domainList, vlist);
         }
 
         // factory designed as a single method
@@ -39,18 +39,18 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Factory {factoryName} is also designed as {otherPatterns}, but a factory should not be designed as other patterns at the same time";
         }
 
-        private void ValidateConstraintC15(Factory fc, DomainModelList domainList)
+        private void ValidateConstraintC15(Factory fc, DomainModelList domainList, ViolationList vlist)
         {
             if (fc.IsMethod && fc.MethodInfo != null)
             {
                 var returnType = fc.MethodInfo.Facts?.ReturnType;
                 if (!IsEntityOrValueObjectOrAggregate(returnType, domainList))
                 {
-                    Util.Util.WriteViolation(
+                    vlist.AddViolation(new Violation(
                         fc.MethodInfo.MethodName,
                         Constraint.CONSTRAINT_C15,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C15),
-                        WriteViolationDetailC15(fc.MethodInfo.MethodName, returnType));
+                        WriteViolationDetailC15(fc.MethodInfo.MethodName, returnType)));
                 }
                 return;
             }
@@ -63,11 +63,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     var returnType = method.Facts?.ReturnType;
                     if (!IsEntityOrValueObjectOrAggregate(returnType, domainList))
                     {
-                        Util.Util.WriteViolation(
+                        vlist.AddViolation(new Violation(
                             fc.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C15,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C15),
-                            WriteViolationDetailC15(fc.ClassInfo.ClassName, method.MethodDeclaration.Identifier.Text, returnType));
+                            WriteViolationDetailC15(fc.ClassInfo.ClassName, method.MethodDeclaration.Identifier.Text, returnType)));
                     }
                 }
             }
@@ -78,10 +78,10 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             if (typeName == null) return false;
             var domainModel = domainList.GetDomainModelFirst(typeName);
             if (domainModel == null) return false;
-            return Util.Util.IsDomainModelEntityOrValueObjectOrAggregate(domainModel);
+            return domainModel is Entity || domainModel is ValueObject || domainModel is Aggregate;
         }
 
-        private void ValidateConstraintC16(Factory fc, DomainModelList domainList)
+        private void ValidateConstraintC16(Factory fc, DomainModelList domainList, ViolationList vlist)
         {
             if (fc.ClassInfo == null) return;
             var domainModels = domainList.GetDomainModel(fc.ClassInfo.ClassName);
@@ -99,11 +99,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 ? fc.MethodInfo.MethodName
                 : fc.ClassInfo.ClassName;
 
-            Util.Util.WriteViolation(
+            vlist.AddViolation(new Violation(
                 factoryName,
                 Constraint.CONSTRAINT_C16,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C16),
-                WriteViolationDetailC16(factoryName, string.Join(", ", otherPatterns)));
+                WriteViolationDetailC16(factoryName, string.Join(", ", otherPatterns))));
         }
     }
 }

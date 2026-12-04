@@ -14,8 +14,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             DomainService ds = (DomainService)domainModel;
-            ValidateConstraintC10(ds);
-            ValidateConstraintC11(ds, domainList);
+            ValidateConstraintC10(ds, vlist);
+            ValidateConstraintC11(ds, domainList, vlist);
         }
 
         private string WriteViolationDetailC10(string className, string memberName)
@@ -28,33 +28,33 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Domain Service {className} is also designed as {otherPatterns}, but a domain service should not be designed as other patterns at the same time";
         }
 
-        private void ValidateConstraintC10(DomainService ds)
+        private void ValidateConstraintC10(DomainService ds, ViolationList vlist)
         {
             if (ds.ClassInfo == null) return;
             var properties = parser.GetProperties(ds.ClassInfo.ClassDeclaration);
             foreach (var property in properties)
             {
-                Util.Util.WriteViolation(
+                vlist.AddViolation(new Violation(
                     ds.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C10,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C10),
-                    WriteViolationDetailC10(ds.ClassInfo.ClassName, property.Identifier.Text));
+                    WriteViolationDetailC10(ds.ClassInfo.ClassName, property.Identifier.Text)));
             }
             var fields = parser.GetFields(ds.ClassInfo.ClassDeclaration);
             foreach (var field in fields)
             {
                 foreach (var f in field.Declaration.Variables)
                 {
-                    Util.Util.WriteViolation(
+                    vlist.AddViolation(new Violation(
                         ds.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C10,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C10),
-                        WriteViolationDetailC10(ds.ClassInfo.ClassName, f.Identifier.Text));
+                        WriteViolationDetailC10(ds.ClassInfo.ClassName, f.Identifier.Text)));
                 }
             }
         }
 
-        private void ValidateConstraintC11(DomainService ds, DomainModelList domainModelList)
+        private void ValidateConstraintC11(DomainService ds, DomainModelList domainModelList, ViolationList vlist)
         {
             var domainModels = domainModelList.GetDomainModel(ds.Name);
             if (domainModels == null || domainModels.Count() <= 1) return;
@@ -67,11 +67,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 .ToList();
             if (otherPatterns.Count == 0) return;
 
-            Util.Util.WriteViolation(
+            vlist.AddViolation(new Violation(
                 ds.Name,
                 Constraint.CONSTRAINT_C11,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C11),
-                WriteViolationDetailC11(ds.Name, string.Join(", ", otherPatterns)));
+                WriteViolationDetailC11(ds.Name, string.Join(", ", otherPatterns))));
         }
     }
 }

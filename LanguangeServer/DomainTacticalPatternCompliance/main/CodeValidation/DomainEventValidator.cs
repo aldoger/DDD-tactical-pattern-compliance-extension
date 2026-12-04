@@ -13,11 +13,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             DomainEvent de = (DomainEvent)domainModel;
-            ValidateConstraintC5(de);
-            ValidateConstraintC6(de);
-            ValidateConstraintC7(de);
-            ValidateConstraintC8(de);
-            ValidateConstraintC9(de, domainList);
+            ValidateConstraintC5(de, vlist);
+            ValidateConstraintC6(de, vlist);
+            ValidateConstraintC7(de, vlist);
+            ValidateConstraintC8(de, vlist);
+            ValidateConstraintC9(de, domainList, vlist);
         }
 
         private string WriteViolationDetailC5(string className)
@@ -49,7 +49,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Domain Event {className} does not specify a subscriber that handles it";
         }
 
-        private void ValidateConstraintC5(DomainEvent de)
+        private void ValidateConstraintC5(DomainEvent de, ViolationList vlist)
         {
             if (de.ClassInfo == null) return;
             var properties = parser.GetProperties(de.ClassInfo.ClassDeclaration);
@@ -65,14 +65,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     if (Util.Util.ContainsId(f.Identifier.Text)) return;
                 }
             }
-            Util.Util.WriteViolation(
+            vlist.AddViolation(new Violation(
                 de.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C5,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C5),
-                WriteViolationDetailC5(de.ClassInfo.ClassName));
+                WriteViolationDetailC5(de.ClassInfo.ClassName)));
         }
 
-        private void ValidateConstraintC6(DomainEvent de)
+        private void ValidateConstraintC6(DomainEvent de, ViolationList vlist)
         {
             if (de.ClassInfo == null) return;
             var totalIdProperties = 0;
@@ -91,15 +91,15 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             }
             if (totalIdProperties == 0)
             {
-                Util.Util.WriteViolation(
+                vlist.AddViolation(new Violation(
                     de.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C6,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C6),
-                    WriteViolationDetailC6(de.ClassInfo.ClassName));
+                    WriteViolationDetailC6(de.ClassInfo.ClassName)));
             }
         }
 
-        private void ValidateConstraintC7(DomainEvent de)
+        private void ValidateConstraintC7(DomainEvent de, ViolationList vlist)
         {
             if (de.ClassInfo == null) return;
             var properties = parser.GetProperties(de.ClassInfo.ClassDeclaration);
@@ -112,14 +112,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (parser.IsTemporalSyntax(field)) return;
             }
-            Util.Util.WriteViolation(
+            vlist.AddViolation(new Violation(
                 de.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C7,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C7),
-                WriteViolationDetailC7(de.ClassInfo.ClassName));
+                WriteViolationDetailC7(de.ClassInfo.ClassName)));
         }
 
-        private void ValidateConstraintC8(DomainEvent de)
+        private void ValidateConstraintC8(DomainEvent de, ViolationList vlist)
         {
             if (de.ClassInfo == null) return;
             var properties = parser.GetProperties(de.ClassInfo.ClassDeclaration);
@@ -127,11 +127,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (!parser.IsPropertyImmutable(property))
                 {
-                    Util.Util.WriteViolation(
+                    vlist.AddViolation(new Violation(
                         de.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C8,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C8),
-                        WriteViolationDetailC8(de.ClassInfo.ClassName, property.Identifier.Text));
+                        WriteViolationDetailC8(de.ClassInfo.ClassName, property.Identifier.Text)));
                 }
             }
             var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
@@ -142,32 +142,30 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     // one field declaration can declare several variables (private int a, b;)
                     foreach (var f in field.Declaration.Variables)
                     {
-                        Util.Util.WriteViolation(
+                        vlist.AddViolation(new Violation(
                             de.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C8,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C8),
-                            WriteViolationDetailC8(de.ClassInfo.ClassName, f.Identifier.Text));
+                            WriteViolationDetailC8(de.ClassInfo.ClassName, f.Identifier.Text)));
                     }
                 }
             }
         }
 
-        private void ValidateConstraintC9(DomainEvent de, DomainModelList domainList)
+        private void ValidateConstraintC9(DomainEvent de, DomainModelList domainList, ViolationList vlist)
         {
             if (de.ClassInfo == null) return;
 
-            // TODO: publisher/subscriber detection is not implemented yet (the old version always returned true).
-            // Set these two flags once you can find the object that raises the event and the object that handles it.
-            bool hasPublisher = true;
-            bool hasSubscriber = true;
+            bool hasPublisher = de.HasPublisher;
+            bool hasSubscriber = de.HasSubscriber;
 
             if (!hasPublisher || !hasSubscriber)
             {
-                Util.Util.WriteViolation(
+                vlist.AddViolation(new Violation(
                     de.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C9,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C9),
-                    WriteViolationDetailC9(de.ClassInfo.ClassName, hasPublisher, hasSubscriber));
+                    WriteViolationDetailC9(de.ClassInfo.ClassName, hasPublisher, hasSubscriber)));
             }
         }
     }

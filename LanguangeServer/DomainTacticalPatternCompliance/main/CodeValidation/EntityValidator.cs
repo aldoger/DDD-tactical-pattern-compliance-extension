@@ -13,8 +13,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             Entity entity = (Entity)domainModel;
-            ValidateConstraintC1(entity);
-            ValidateConstraintC2(entity);
+            ValidateConstraintC1(entity, vlist);
+            ValidateConstraintC2(entity, vlist);
         }
 
         private string WriteViolationDetailC1(string className)
@@ -27,7 +27,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Entity {className} does not have a property or field that contains 'Id' in its name, so its identity is not composed of its own attributes";
         }
 
-        private void ValidateConstraintC1(Entity entity)
+        private void ValidateConstraintC1(Entity entity, ViolationList vlist)
         {
             if (entity.ClassInfo == null) return;
             var properties = parser.GetProperties(entity.ClassInfo.ClassDeclaration);
@@ -43,14 +43,14 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     if (Util.Util.ContainsId(f.Identifier.Text)) return;
                 }
             }
-            Util.Util.WriteViolation(
+            vlist.AddViolation(new Violation(
                 entity.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C1,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C1),
-                WriteViolationDetailC1(entity.ClassInfo.ClassName));
+                WriteViolationDetailC1(entity.ClassInfo.ClassName)));
         }
 
-        private void ValidateConstraintC2(Entity entity)
+        private void ValidateConstraintC2(Entity entity, ViolationList vlist)
         {
             if (entity.ClassInfo == null) return;
             var countPropertyId = 0;
@@ -69,11 +69,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             }
             if (countPropertyId == 0)
             {
-                Util.Util.WriteViolation(
+                vlist.AddViolation(new Violation(
                     entity.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C2,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C2),
-                    WriteViolationDetailC2(entity.ClassInfo.ClassName));
+                    WriteViolationDetailC2(entity.ClassInfo.ClassName)));
             }
         }
     }

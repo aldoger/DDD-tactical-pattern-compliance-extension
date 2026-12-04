@@ -15,9 +15,9 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             Repository rp = (Repository)domainModel;
-            ValidateConstraintC12(rp, domainList);
-            ValidateConstraintC13(rp);
-            ValidateConstraintC14(rp, domainList);
+            ValidateConstraintC12(rp, domainList, vlist);
+            ValidateConstraintC13(rp, vlist);
+            ValidateConstraintC14(rp, domainList, vlist);
         }
 
         private string WriteViolationDetailC12(string className)
@@ -35,7 +35,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Repository {className} is also designed as {otherPatterns}, but a repository should not be designed as other patterns at the same time";
         }
 
-        private void ValidateConstraintC12(Repository rp, DomainModelList domainList)
+        private void ValidateConstraintC12(Repository rp, DomainModelList domainList, ViolationList vlist)
         {
             if (rp.ClassInfo == null) return;
             var found = new HashSet<string>();
@@ -51,48 +51,48 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 foreach (var name in typeNames)
                 {
                     var dm = domainList.GetDomainModelFirst(name);
-                    if (dm != null && Util.Util.IsDomainModelEntityOrValueObjectOrAggregate(dm))
+                    if (dm != null && (dm is Entity || dm is ValueObject || dm is Aggregate))
                         found.Add(name);
                 }
             }
 
             if (found.Count == 0)
             {
-                Util.Util.WriteViolation(
+                vlist.AddViolation(new Violation(
                     rp.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C12,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C12),
-                    WriteViolationDetailC12(rp.ClassInfo.ClassName));
+                    WriteViolationDetailC12(rp.ClassInfo.ClassName)));
             }
         }
 
-        private void ValidateConstraintC13(Repository rp)
+        private void ValidateConstraintC13(Repository rp, ViolationList vlist)
         {
             if (rp.ClassInfo == null) return;
             var properties = parser.GetProperties(rp.ClassInfo.ClassDeclaration);
             foreach (var property in properties)
             {
-                Util.Util.WriteViolation(
+                vlist.AddViolation(new Violation(
                     rp.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C13,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C13),
-                    WriteViolationDetailC13(rp.ClassInfo.ClassName, property.Identifier.Text));
+                    WriteViolationDetailC13(rp.ClassInfo.ClassName, property.Identifier.Text)));
             }
             var fields = parser.GetFields(rp.ClassInfo.ClassDeclaration);
             foreach (var field in fields)
             {
                 foreach (var f in field.Declaration.Variables)
                 {
-                    Util.Util.WriteViolation(
+                    vlist.AddViolation(new Violation(
                         rp.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C13,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C13),
-                        WriteViolationDetailC13(rp.ClassInfo.ClassName, f.Identifier.Text));
+                        WriteViolationDetailC13(rp.ClassInfo.ClassName, f.Identifier.Text)));
                 }
             }
         }
 
-        private void ValidateConstraintC14(Repository rp, DomainModelList domainList)
+        private void ValidateConstraintC14(Repository rp, DomainModelList domainList, ViolationList vlist)
         {
             if (rp.ClassInfo == null) return;
             var domainModels = domainList.GetDomainModel(rp.ClassInfo.ClassName);
@@ -106,11 +106,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 .ToList();
             if (otherPatterns.Count == 0) return;
 
-            Util.Util.WriteViolation(
+            vlist.AddViolation(new Violation(
                 rp.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C14,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
-                WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherPatterns)));
+                WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherPatterns))));
         }
     }
 }

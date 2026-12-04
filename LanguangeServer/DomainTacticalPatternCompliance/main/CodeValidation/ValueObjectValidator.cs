@@ -13,8 +13,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public override void Validate(DomainModelStruct domainModel, ViolationList vlist, DomainModelList domainList)
         {
             ValueObject vo = (ValueObject)domainModel;
-            ValidateConstraintC3(vo);
-            ValidateConstraintC4(vo);
+            ValidateConstraintC3(vo, vlist);
+            ValidateConstraintC4(vo, vlist);
         }
 
         private string WriteViolationDetailC3(string className, string memberName)
@@ -27,7 +27,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Value Object {className} has a property or field called {memberName} that is mutable, which violates the immutability constraint";
         }
 
-        private void ValidateConstraintC3(ValueObject vo)
+        private void ValidateConstraintC3(ValueObject vo, ViolationList vlist)
         {
             if (vo.ClassInfo == null) return;
             var properties = parser.GetProperties(vo.ClassInfo.ClassDeclaration);
@@ -35,11 +35,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (Util.Util.ContainsId(property.Identifier.Text))
                 {
-                    Util.Util.WriteViolation(
+                    vlist.AddViolation(new Violation(
                         vo.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C3,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C3),
-                        WriteViolationDetailC3(vo.ClassInfo.ClassName, property.Identifier.Text));
+                        WriteViolationDetailC3(vo.ClassInfo.ClassName, property.Identifier.Text)));
                 }
             }
             var fields = parser.GetFields(vo.ClassInfo.ClassDeclaration);
@@ -49,17 +49,17 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 {
                     if (Util.Util.ContainsId(f.Identifier.Text))
                     {
-                        Util.Util.WriteViolation(
+                        vlist.AddViolation(new Violation(
                             vo.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C3,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C3),
-                            WriteViolationDetailC3(vo.ClassInfo.ClassName, f.Identifier.Text));
+                            WriteViolationDetailC3(vo.ClassInfo.ClassName, f.Identifier.Text)));
                     }
                 }
             }
         }
 
-        private void ValidateConstraintC4(ValueObject vo)
+        private void ValidateConstraintC4(ValueObject vo, ViolationList vlist)
         {
             if (vo.ClassInfo == null) return;
             var properties = parser.GetProperties(vo.ClassInfo.ClassDeclaration);
@@ -67,11 +67,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (!parser.IsPropertyImmutable(property))
                 {
-                    Util.Util.WriteViolation(
+                    vlist.AddViolation(new Violation(
                         vo.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C4,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C4),
-                        WriteViolationDetailC4(vo.ClassInfo.ClassName, property.Identifier.Text));
+                        WriteViolationDetailC4(vo.ClassInfo.ClassName, property.Identifier.Text)));
                 }
             }
             var fields = parser.GetFields(vo.ClassInfo.ClassDeclaration);
@@ -82,11 +82,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     // one field declaration can declare several variables (private int a, b;)
                     foreach (var f in field.Declaration.Variables)
                     {
-                        Util.Util.WriteViolation(
+                        vlist.AddViolation(new Violation(
                             vo.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C4,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C4),
-                            WriteViolationDetailC4(vo.ClassInfo.ClassName, f.Identifier.Text));
+                            WriteViolationDetailC4(vo.ClassInfo.ClassName, f.Identifier.Text)));
                     }
                 }
             }

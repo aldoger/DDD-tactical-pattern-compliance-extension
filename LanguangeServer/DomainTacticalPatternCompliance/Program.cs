@@ -3,7 +3,6 @@ using DomainTacticalPatternCompliance.main.CodeValidation;
 using DomainTacticalPatternCompliance.main.Identifier;
 using Microsoft.CodeAnalysis.MSBuild;
 using System;
-using System.IO;
 using System.Threading.Tasks;
 using DomainTacticalPatternCompliance.Main.Identifier;
 

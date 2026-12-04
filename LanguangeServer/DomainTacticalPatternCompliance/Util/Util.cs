@@ -15,12 +15,6 @@ namespace DomainTacticalPatternCompliance.Util
             return name.Contains("Id", StringComparison.OrdinalIgnoreCase);
         }
 
-        public static bool IsDomainModelEntityOrValueObjectOrAggregate(DomainModelStruct dm)
-        {
-            if ((dm is Entity) || (dm is ValueObject) || (dm is Aggregate)) return true;
-            return false;
-        }
-
         public static void PrintStereotypes(IEnumerable<ClassStructureInfo> classes)
         {
             foreach (ClassStructureInfo cls in classes)
