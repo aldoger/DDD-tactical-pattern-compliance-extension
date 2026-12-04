@@ -9,27 +9,29 @@ const SERVER_DLL = path.join('server', 'DomainTacticalPatternCompliance.dll');
 /** Folders that never contain hand-written source: build output, VCS and tooling. */
 const SKIPPED_DIRS = new Set(['bin', 'obj', '.git', '.vs', '.vscode', 'node_modules']);
 
-/** One violation as the C# analyzer writes it to stdout. Positions are 0-based, as Roslyn reports them. */
+/** The table view in the bottom panel (declared under "views" in package.json). */
+const VIEW_ID = 'dddCompliance.violations';
+
+/** One violation as the C# analyzer writes it to stdout. */
 interface Violation {
-    file: string;
-    line: number;
-    column: number;
-    constraint: string;
-    message: string;
+    className: string;
+    constraint: string;   // "CONSTRAINT_C4"
+    message: string;      // description of the constraint
+    detail: string;       // what exactly is wrong
 }
 
-let diagnostics: vscode.DiagnosticCollection;
 let output: vscode.OutputChannel;
+let violationsView: ViolationsViewProvider;
 let isRunning = false;
 
 
 export function activate(context: vscode.ExtensionContext) {
-    diagnostics = vscode.languages.createDiagnosticCollection('ddd-compliance');
     output = vscode.window.createOutputChannel('DDD Compliance');
+    violationsView = new ViolationsViewProvider();
 
     context.subscriptions.push(
-        diagnostics,
         output,
+        vscode.window.registerWebviewViewProvider(VIEW_ID, violationsView),
         vscode.commands.registerCommand(
             'ddd-tactical-pattern-compliance.checkCompliance',
             () => checkCompliance(context)
@@ -84,13 +86,12 @@ async function checkCompliance(context: vscode.ExtensionContext): Promise<void> 
         );
 
         if (result.files.length === 0) {
-            diagnostics.clear();
             vscode.window.showInformationMessage(`No C# files found in ${dir.fsPath}.`);
             return;
         }
 
-        showViolations(result.violations);
-        reportSummary(result.files.length, result.violations);
+        violationsView.show(result.violations, dir.fsPath, result.files.length);
+        await violationsView.reveal();
     } catch (error) {
         if (error instanceof vscode.CancellationError) {
             return;
@@ -219,44 +220,185 @@ function firstLine(text: string): string | undefined {
     return text.split(/\r?\n/).find(line => line.trim())?.trim();
 }
 
-// ─── Showing results ────────────────────────────────────────────────────────────
+// ─── Violations table ───────────────────────────────────────────────────────────
 
-function showViolations(violations: Violation[]): void {
-    diagnostics.clear();
+/** Shows the last result as a table in the "DDD Compliance" tab of the bottom panel. */
+class ViolationsViewProvider implements vscode.WebviewViewProvider {
+    private view?: vscode.WebviewView;
+    private violations: Violation[] = [];
+    private folder = '';
+    private fileCount = 0;
 
-    const byFile = new Map<string, vscode.Diagnostic[]>();
-    for (const v of violations) {
-        // A zero-width range: VS Code underlines the word at this position (the class name).
-        const pos = new vscode.Position(Math.max(0, v.line), Math.max(0, v.column));
-        const d = new vscode.Diagnostic(new vscode.Range(pos, pos), v.message, vscode.DiagnosticSeverity.Warning);
-        d.source = 'DDD';
-        d.code = v.constraint;
+    resolveWebviewView(view: vscode.WebviewView): void {
+        this.view = view;
+        view.webview.options = { enableScripts: true };
+        view.webview.html = getTableHtml(view.webview);
 
-        const list = byFile.get(v.file) ?? [];
-        list.push(d);
-        byFile.set(v.file, list);
+        // The page asks for the data when it has loaded, which also happens again
+        // after the panel was hidden and shown, so the table is never empty by accident.
+        view.webview.onDidReceiveMessage(message => {
+            if (message?.type === 'ready') {
+                this.post();
+            }
+        });
+        view.onDidDispose(() => (this.view = undefined));
     }
 
-    for (const [file, list] of byFile) {
-        diagnostics.set(vscode.Uri.file(file), list);
+    show(violations: Violation[], folder: string, fileCount: number): void {
+        this.violations = violations;
+        this.folder = folder;
+        this.fileCount = fileCount;
+        this.post();
+    }
+
+    async reveal(): Promise<void> {
+        if (this.view) {
+            this.view.show(true);
+        } else {
+            // Opens the panel tab; resolveWebviewView runs and the page then asks for the data.
+            await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
+        }
+    }
+
+    private post(): void {
+        if (!this.view) {
+            return;
+        }
+        this.view.description = `${this.violations.length} violation(s)`;
+        this.view.webview.postMessage({
+            type: 'violations',
+            folder: this.folder,
+            fileCount: this.fileCount,
+            violations: this.violations,
+        });
     }
 }
 
-function reportSummary(fileCount: number, violations: Violation[]): void {
-    if (violations.length === 0) {
-        vscode.window.showInformationMessage(`No DDD violations found in ${fileCount} C# files.`);
-        return;
+function getTableHtml(webview: vscode.Webview): string {
+    const nonce = getNonce();
+    return /* html */ `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>
+    body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+           color: var(--vscode-foreground); padding: 0 12px 12px; margin: 0; }
+    .toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center;
+               padding: 8px 0; background: var(--vscode-panel-background, var(--vscode-editor-background)); }
+    input { flex: 0 1 300px; padding: 3px 6px; color: var(--vscode-input-foreground);
+            background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+    input:focus { outline: 1px solid var(--vscode-focusBorder); }
+    .status { color: var(--vscode-descriptionForeground); }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    th, td { text-align: left; vertical-align: top; padding: 4px 8px; overflow-wrap: anywhere;
+             border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+    th { position: sticky; z-index: 1; cursor: pointer; user-select: none; font-weight: 600;
+         background: var(--vscode-panel-background, var(--vscode-editor-background)); }
+    th .arrow { opacity: 0.7; }
+    tbody tr:hover td { background: var(--vscode-list-hoverBackground); }
+    td.constraint { font-family: var(--vscode-editor-font-family); }
+    col.class { width: 16%; } col.constraint { width: 9%; } col.description { width: 27%; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+    <input id="filter" placeholder="Filter by class, constraint or text…" aria-label="Filter">
+    <span id="status" class="status">Run “DDD: Check Compliance” to see violations here.</span>
+</div>
+<table>
+    <colgroup><col class="class"><col class="constraint"><col class="description"><col></colgroup>
+    <thead><tr>
+        <th data-key="className">Class <span class="arrow"></span></th>
+        <th data-key="constraint">Constraint <span class="arrow"></span></th>
+        <th data-key="message">Description <span class="arrow"></span></th>
+        <th data-key="detail">Detail <span class="arrow"></span></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+</table>
+<script nonce="${nonce}">
+    const vscode = acquireVsCodeApi();
+    const rows = document.getElementById('rows');
+    const status = document.getElementById('status');
+    const filter = document.getElementById('filter');
+    const toolbar = document.querySelector('.toolbar');
+    const headers = document.querySelectorAll('th');
+
+    let result = null;
+    let sortKey = 'constraint';
+    let ascending = true;
+
+    const shortConstraint = c => String(c).replace('CONSTRAINT_', '');      // "CONSTRAINT_C4" -> "C4"
+    const constraintNumber = c => parseInt(shortConstraint(c).replace(/\\D/g, ''), 10) || 0;
+
+    function compare(a, b) {
+        const diff = sortKey === 'constraint'
+            ? constraintNumber(a.constraint) - constraintNumber(b.constraint)
+            : String(a[sortKey] ?? '').localeCompare(String(b[sortKey] ?? ''));
+        return ascending ? diff : -diff;
     }
 
-    const affectedFiles = new Set(violations.map(v => v.file)).size;
-    vscode.window
-        .showWarningMessage(
-            `Found ${violations.length} DDD violation(s) in ${affectedFiles} file(s).`,
-            'Show Problems'
-        )
-        .then(choice => {
-            if (choice === 'Show Problems') {
-                vscode.commands.executeCommand('workbench.panel.markers.view.focus');
-            }
+    function cell(text, className) {
+        const td = document.createElement('td');
+        td.textContent = text ?? '';
+        if (className) td.className = className;
+        return td;
+    }
+
+    function render() {
+        headers.forEach(th => {
+            th.style.top = toolbar.offsetHeight + 'px';
+            th.querySelector('.arrow').textContent = th.dataset.key === sortKey ? (ascending ? '▲' : '▼') : '';
         });
+        rows.replaceChildren();
+        if (!result) return;
+
+        const query = filter.value.trim().toLowerCase();
+        const shown = result.violations
+            .filter(v => !query || [v.className, shortConstraint(v.constraint), v.message, v.detail]
+                .some(text => String(text ?? '').toLowerCase().includes(query)))
+            .sort(compare);
+
+        for (const v of shown) {
+            const tr = document.createElement('tr');
+            tr.append(cell(v.className), cell(shortConstraint(v.constraint), 'constraint'), cell(v.message), cell(v.detail));
+            rows.append(tr);
+        }
+
+        const total = result.violations.length;
+        status.textContent = total === 0
+            ? 'No violations found in ' + result.fileCount + ' files of ' + result.folder
+            : (shown.length === total ? total : shown.length + ' of ' + total) + ' violation(s) in '
+              + result.fileCount + ' files of ' + result.folder;
+    }
+
+    headers.forEach(th => th.addEventListener('click', () => {
+        ascending = th.dataset.key === sortKey ? !ascending : true;
+        sortKey = th.dataset.key;
+        render();
+    }));
+    filter.addEventListener('input', render);
+
+    window.addEventListener('message', event => {
+        if (event.data?.type === 'violations') {
+            result = event.data;
+            render();
+        }
+    });
+
+    render();
+    vscode.postMessage({ type: 'ready' });
+</script>
+</body>
+</html>`;
+}
+
+function getNonce(): string {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    let nonce = '';
+    for (let i = 0; i < 32; i++) {
+        nonce += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return nonce;
 }
