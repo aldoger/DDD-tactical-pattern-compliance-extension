@@ -1,450 +1,62 @@
 ﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.main.CodeValidation;
 using DomainTacticalPatternCompliance.main.Identifier;
-using Microsoft.CodeAnalysis.MSBuild;
 using System;
-using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using DomainTacticalPatternCompliance.Main.Identifier;
 
 namespace DomainTacticalPatternCompliance
 {
     internal class Program
     {
-        static async Task Main(string[] args)
+        private static readonly HashSet<string> SkippedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            string input = @"
-                    public class Address
-                    {
-                        public string Street { get; }
-                        public string City { get; }
-                        public string Province { get; }
-                        public string PostalCode { get; set; }
-                        public string Country { get; }
- 
-                        // Validation lives here so every instance is always valid.
-                        private Address(string street, string city, string province, string postalCode, string country)
-                        {
-                            if (string.IsNullOrWhiteSpace(street))
-                                throw new ArgumentException(""Street is required."", nameof(street));
-                            if (string.IsNullOrWhiteSpace(city))
-                                throw new ArgumentException(""City is required."", nameof(city));
-                            if (string.IsNullOrWhiteSpace(province))
-                                throw new ArgumentException(""Province is required."", nameof(province));
-                            if (string.IsNullOrWhiteSpace(postalCode))
-                                throw new ArgumentException(""Postal code is required."", nameof(postalCode));
-                            if (string.IsNullOrWhiteSpace(country))
-                                throw new ArgumentException(""Country is required."", nameof(country));
- 
-                            Street = street.Trim();
-                            City = city.Trim();
-                            Province = province.Trim();
-                            PostalCode = postalCode.Trim();
-                            Country = country.Trim();
-                        }
- 
-                        public static Address Create(string street, string city, string province, string postalCode, string country)
-                        {
-                            return new Address(street, city, province, postalCode, country);
-                        }
- 
-                        public Address WithStreet(string street)
-                        {
-                            return new Address(street, City, Province, PostalCode, Country);
-                        }
- 
-                        public Address WithCity(string city)
-                        {
-                            return new Address(Street, city, Province, PostalCode, Country);
-                        }
- 
-                        public Address WithProvince(string province)
-                        {
-                            return new Address(Street, City, province, PostalCode, Country);
-                        }
- 
-                        public Address WithPostalCode(string postalCode)
-                        {
-                            return new Address(Street, City, Province, postalCode, Country);
-                        }
- 
-                        public Address WithCountry(string country)
-                        {
-                            return new Address(Street, City, Province, PostalCode, country);
-                        }
- 
-                        public bool IsInCountry(string country)
-                        {
-                            return string.Equals(Country, country?.Trim(), StringComparison.OrdinalIgnoreCase);
-                        }
- 
-                        public bool IsInCity(string city)
-                        {
-                            return string.Equals(City, city?.Trim(), StringComparison.OrdinalIgnoreCase);
-                        }
- 
-                        public string ToSingleLine()
-                        {
-                            return $""{Street}, {City}, {Province} {PostalCode}, {Country}"";
-                        }
- 
-                        public override string ToString() => ToSingleLine();
-                    }
-                }
+            "bin", "obj", ".git", ".vs", ".vscode"
+        };
 
-                public class Human
-                {
-                    public Guid Id { get; private set; }
-                    public string Name { get; private set; }
-                    public int Age { get; private set; }
-                    public Guid? ResidenceId { get; private set; }
- 
-                    public Human(Guid id, string name, int age)
-                    {
-                        Id = id;
-                        Name = name;
-                        Age = age;
-                    }
- 
-                    public string Introduce()
-                    {
-                        return $""Hello, my name is {Name} and I am {Age} years old."";
-                    }
- 
-                    public bool IsAdult()
-                    {
-                        return Age >= 18;
-                    }
- 
-                    public bool HasResidence()
-                    {
-                        return ResidenceId.HasValue;
-                    }
- 
-                    public void UpdateProfile(string name, int age)
-                    {
-                        if (string.IsNullOrWhiteSpace(name))
-                            throw new ArgumentException(""Name is required."", nameof(name));
-                        if (age < 0)
-                            throw new ArgumentOutOfRangeException(nameof(age));
- 
-                        Name = name;
-                        Age = age;
-                    }
- 
-                    public void AssignResidence(Guid residenceId)
-                    {
-                        ResidenceId = residenceId;
-                    }
- 
-                    public void ClearResidence()
-                    {
-                        ResidenceId = null;
-                    }
-                }
- 
-                public class Residence
-                {
-                    private readonly HashSet<Guid> _residentIds = new();
- 
-                    public Guid Id { get; }
-                    public Address Address { get; private set; }
-                    public int Capacity { get; }
-                    public Guid? HumanId { get; private set; }
-                    public IReadOnlyCollection<Guid> ResidentIds => _residentIds;
- 
-                    public Residence(Guid id, Address address, int capacity)
-                    {
-                        if (capacity <= 0)
-                            throw new ArgumentOutOfRangeException(nameof(capacity), ""Capacity must be greater than zero."");
- 
-                        Id = id;
-                        Address = address ?? throw new ArgumentNullException(nameof(address));
-                        Capacity = capacity;
-                    }
- 
-                    public int ResidentCount()
-                    {
-                        return _residentIds.Count;
-                    }
- 
-                    public bool IsEmpty()
-                    {
-                        return _residentIds.Count == 0;
-                    }
- 
-                    public bool IsFull()
-                    {
-                        return _residentIds.Count >= Capacity;
-                    }
- 
-                    public bool HasResident(Guid humanId)
-                    {
-                        return _residentIds.Contains(humanId);
-                    }
- 
-                    public bool IsHead(Guid humanId)
-                    {
-                        return HumanId == humanId;
-                    }
- 
-                    public void ChangeAddress(Address newAddress)
-                    {
-                        Address = newAddress ?? throw new ArgumentNullException(nameof(newAddress));
-                    }
- 
-                    public void AddResident(Guid humanId)
-                    {
-                        if (IsFull())
-                            throw new InvalidOperationException(""Residence is full."");
-                        if (!_residentIds.Add(humanId))
-                            throw new InvalidOperationException(""Human already lives in this residence."");
- 
-                        HeadOfHouseholdId ??= humanId;
-                    }
- 
-                    public void RemoveResident(Guid humanId)
-                    {
-                        if (!HasResident(humanId))
-                            throw new InvalidOperationException(""Human does not live in this residence."");
-                        if (IsHead(humanId) && _residentIds.Count > 1)
-                            throw new InvalidOperationException(""Appoint a new head of household before the current head leaves."");
- 
-                        _residentIds.Remove(humanId);
- 
-                        if (IsHead(humanId))
-                            HeadOfHouseholdId = null;
-                    }
- 
-                    public void AssignHead(Guid humanId)
-                    {
-                        if (!HasResident(humanId))
-                            throw new InvalidOperationException(""Head of household must be a resident."");
- 
-                        HeadOfHouseholdId = humanId;
-                    }
-                }
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            Converters = { new JsonStringEnumConverter() }
+        };
 
-                public class ResidencyService
-                {
-                    public void MoveIn(Human human, Residence residence)
-                    {
-                        Require(human, residence);
- 
-                        if (human.HasResidence())
-                            throw new InvalidOperationException(""Human already has a residence. Use Transfer instead."");
-                        if (residence.IsFull())
-                            throw new InvalidOperationException(""Residence is full."");
-                        if (residence.IsEmpty() && !human.IsAdult())
-                            throw new InvalidOperationException(""The first resident (head of household) must be an adult."");
- 
-                        residence.AddResident(human.Id);
-                        human.AssignResidence(residence.Id);
-                    }
- 
-                    public void MoveOut(Human human, Residence residence)
-                    {
-                        Require(human, residence);
- 
-                        if (human.ResidenceId != residence.Id)
-                            throw new InvalidOperationException(""Human does not live in this residence."");
- 
-                        residence.RemoveResident(human.Id);
-                        human.ClearResidence();
-                    }
- 
-                    public void Transfer(Human human, Residence from, Residence to)
-                    {
-                        Require(human, from);
-                        if (to is null) throw new ArgumentNullException(nameof(to));
- 
-                        if (from.Id == to.Id)
-                            throw new InvalidOperationException(""Source and destination residence are the same."");
-                        if (human.ResidenceId != from.Id)
-                            throw new InvalidOperationException(""Human does not live in the source residence."");
- 
-                        if (to.IsFull())
-                            throw new InvalidOperationException(""Destination residence is full."");
-                        if (to.IsEmpty() && !human.IsAdult())
-                            throw new InvalidOperationException(""The first resident (head of household) must be an adult."");
- 
-                        from.RemoveResident(human.Id);
-                        to.AddResident(human.Id);
-                        human.AssignResidence(to.Id);
-                    }
- 
-                    public void AppointHead(Human human, Residence residence)
-                    {
-                        Require(human, residence);
- 
-                        if (!human.IsAdult())
-                            throw new InvalidOperationException(""Head of household must be an adult."");
- 
-                        residence.AssignHead(human.Id);
-                    }
- 
-                    private static void Require(Human human, Residence residence)
-                    {
-                        if (human is null) throw new ArgumentNullException(nameof(human));
-                        if (residence is null) throw new ArgumentNullException(nameof(residence));
-                    }
-                }
+        static int Main(string[] args)
+        {
+            try
+            {
+                List<string> files = args.Length > 0
+                    ? FindCSharpFiles(args[0])
+                    : ReadFilesFromStdin();
+                Console.Error.WriteLine($"Analyzing {files.Count} files");
 
-                public class HumanFactory
-                {
-                    public Human Create(string name, int age)
-                    {
-                        Validate(name, age);
-                        return new Human(Guid.NewGuid(), name.Trim(), age);
-                    }
- 
-                    public Human Reconstitute(Guid id, string name, int age, Guid? residenceId)
-                    {
-                        Validate(name, age);
-                        var human = new Human(id, name.Trim(), age);
-                        if (residenceId.HasValue)
-                            human.AssignResidence(residenceId.Value);
-                        return human;
-                    }
- 
-                    private static void Validate(string name, int age)
-                    {
-                        if (string.IsNullOrWhiteSpace(name))
-                            throw new ArgumentException(""Name is required."", nameof(name));
-                        if (age < 0)
-                            throw new ArgumentOutOfRangeException(nameof(age));
-                    }
-                }
- 
-                public class ResidenceFactory
-                {
-                    
-                    public Residence Create(string street, string city, string province,
-                                            string postalCode, string country, int capacity)
-                    {
-                        var address = Address.Create(street, city, province, postalCode, country);
-                        return new Residence(Guid.NewGuid(), address, capacity);
-                    }
- 
-                    public Residence Create(Address address, int capacity)
-                        => new(Guid.NewGuid(), address, capacity);
- 
-                    public Residence Reconstitute(Guid id, Address address, int capacity,
-                                                  IEnumerable<Guid> residentIds, Guid? headOfHouseholdId)
-                    {
-                        var residence = new Residence(id, address, capacity);
- 
-                        foreach (var residentId in residentIds)
-                            residence.AddResident(residentId);
- 
-                        if (headOfHouseholdId.HasValue)
-                            residence.AssignHead(headOfHouseholdId.Value);
- 
-                        return residence;
-                    }
-                }
+                ViolationList vlist = Analyze(files);
 
-                public class AddressFactory
-                {
-                    public Address Create(string street, string city, string province,
-                                          string postalCode, string country)
-                    {
-                        return Address.Create(street, city, province, postalCode, country);
-                    }
-                }
+                WriteJson(vlist.Violations);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                // The extension shows the first stderr line when the exit code is not 0.
+                Console.Error.WriteLine($"{ex.GetType().Name}: {ex.Message}");
+                Console.Error.WriteLine(ex.StackTrace);
+                return 1;
+            }
+        }
 
-                public interface IHumanRepository
-                {
-                    Task<Human?> GetByIdAsync(Guid id, CancellationToken ct = default);
-                    Task<IReadOnlyList<Human>> GetByResidenceAsync(Guid residenceId, CancellationToken ct = default);
-                    Task AddAsync(Human human, CancellationToken ct = default);
-                    Task UpdateAsync(Human human, CancellationToken ct = default);
-                    Task RemoveAsync(Guid id, CancellationToken ct = default);
-                }
-
-                public interface IResidenceRepository
-                {
-                    Task<Residence?> GetByIdAsync(Guid id, CancellationToken ct = default);
-                    Task<Residence?> GetByAddressAsync(Address address, CancellationToken ct = default);
-                    Task<IReadOnlyList<Residence>> ListAsync(CancellationToken ct = default);
-                    Task AddAsync(Residence residence, CancellationToken ct = default);
-                    Task UpdateAsync(Residence residence, CancellationToken ct = default);
-                    Task RemoveAsync(Guid id, CancellationToken ct = default);
-                }
-
-                public class InMemoryHumanRepository : IHumanRepository
-                {
-                    private readonly ConcurrentDictionary<Guid, Human> _store = new();
-
-                    public Task<Human?> GetByIdAsync(Guid id, CancellationToken ct = default) =>
-                        Task.FromResult(_store.GetValueOrDefault(id));
-
-                    public Task<IReadOnlyList<Human>> GetByResidenceAsync(Guid residenceId, CancellationToken ct = default) =>
-                        Task.FromResult<IReadOnlyList<Human>>(
-                            _store.Values.Where(h => h.ResidenceId == residenceId).ToList());
-
-                    public Task AddAsync(Human human, CancellationToken ct = default)
-                    {
-                        if (!_store.TryAdd(human.Id, human))
-                            throw new InvalidOperationException($""Human {human.Id} already exists."");
-                        return Task.CompletedTask;
-                    }
-
-                    public Task UpdateAsync(Human human, CancellationToken ct = default)
-                    {
-                        if (!_store.ContainsKey(human.Id))
-                            throw new KeyNotFoundException($""Human {human.Id} not found."");
-                        _store[human.Id] = human;
-                        return Task.CompletedTask;
-                    }
-
-                    public Task RemoveAsync(Guid id, CancellationToken ct = default)
-                    {
-                        _store.TryRemove(id, out _);
-                        return Task.CompletedTask;
-                    }
-                }
-
-                public class InMemoryResidenceRepository : IResidenceRepository
-                {
-                    private readonly ConcurrentDictionary<Guid, Residence> _store = new();
-
-                    public Task<Residence?> GetByIdAsync(Guid id, CancellationToken ct = default) =>
-                        Task.FromResult(_store.GetValueOrDefault(id));
-
-                    public Task<Residence?> GetByAddressAsync(Address address, CancellationToken ct = default) =>
-                        Task.FromResult(_store.Values.FirstOrDefault(r => r.Address == address));
-
-                    public Task<IReadOnlyList<Residence>> ListAsync(CancellationToken ct = default) =>
-                        Task.FromResult<IReadOnlyList<Residence>>(_store.Values.ToList());
-
-                    public Task AddAsync(Residence residence, CancellationToken ct = default)
-                    {
-                        if (!_store.TryAdd(residence.Id, residence))
-                            throw new InvalidOperationException($""Residence {residence.Id} already exists."");
-                        return Task.CompletedTask;
-                    }
-
-                    public Task UpdateAsync(Residence residence, CancellationToken ct = default)
-                    {
-                        if (!_store.ContainsKey(residence.Id))
-                            throw new KeyNotFoundException($""Residence {residence.Id} not found."");
-                        _store[residence.Id] = residence;
-                        return Task.CompletedTask;
-                    }
-
-                    public Task RemoveAsync(Guid id, CancellationToken ct = default)
-                    {
-                        _store.TryRemove(id, out _);
-                        return Task.CompletedTask;
-                    }
-                }                
-            ";
+        private static ViolationList Analyze(List<string> files)
+        {
+            var parser = new parser.Parser();
+            parser.ParseFiles(files);
+            var classes = parser.GetClasses().ToList();
 
             ClassStructureInfoList classStructureInfoList = new ClassStructureInfoList();
-            var parser = new parser.Parser();
-            parser.Parse(input);
-            var classes = parser.GetClasses();
-
             foreach (var classDeclaration in classes)
             {
                 var baseClassName = parser.GetBaseClassNameType(classDeclaration);
@@ -468,10 +80,7 @@ namespace DomainTacticalPatternCompliance
             }
 
             var aggregateIdentifier = new AggregateIdentifier(parser.Compilation);
-
             var aggResult = aggregateIdentifier.Identify(domainModelList);
-
-            var sacResult = aggResult.StrictAggregates;
 
             var vlist = new ViolationList();
 
@@ -482,19 +91,47 @@ namespace DomainTacticalPatternCompliance
             }
 
             AggregateValidator aggregateValidator = new AggregateValidator();
-            
             aggregateValidator.Validate(aggResult, vlist, domainModelList);
 
-            if (vlist.Violations.Count == 0)
+            return vlist;
+        }
+
+        private static List<string> FindCSharpFiles(string folder)
+        {
+            var files = Directory.EnumerateFiles(folder, "*.cs")
+                .Select(Path.GetFullPath)
+                .ToList();
+            foreach (var dir in Directory.EnumerateDirectories(folder))
             {
-                Console.WriteLine("No violations found.");
+                if (!SkippedDirs.Contains(Path.GetFileName(dir)))
+                    files.AddRange(FindCSharpFiles(dir));
             }
-            else
+            return files;
+        }
+
+        private static List<string> ReadFilesFromStdin()
+        {
+            string text;
+            using (var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)))
             {
-                foreach (var violation in vlist.Violations)
-                {
-                    Console.WriteLine(violation.ToString());
-                }
+                text = reader.ReadToEnd();
+            }
+            using (var doc = JsonDocument.Parse(text))
+            {
+                return doc.RootElement.GetProperty("files")
+                    .EnumerateArray()
+                    .Select(e => e.GetString())
+                    .ToList();
+            }
+        }
+
+        private static void WriteJson(List<Violation> violations)
+        {
+            byte[] json = JsonSerializer.SerializeToUtf8Bytes(violations, JsonOptions);
+            using (var stdout = Console.OpenStandardOutput())
+            {
+                stdout.Write(json, 0, json.Length);
+                stdout.Flush();
             }
         }
     }

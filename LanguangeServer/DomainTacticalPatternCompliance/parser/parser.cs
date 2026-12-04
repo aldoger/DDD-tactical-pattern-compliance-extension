@@ -248,7 +248,7 @@ global using global::System.Threading.Tasks;
             bool hasInit = accessors.Value.Any(a =>
                 a.IsKind(SyntaxKind.InitAccessorDeclaration));
 
-            return hasGetter && !hasSetter && !hasInit;
+            return hasGetter && !hasSetter;
         }
 
         public bool IsFieldImmutable(FieldDeclarationSyntax field)
