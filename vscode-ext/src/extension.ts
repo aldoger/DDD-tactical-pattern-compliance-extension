@@ -18,6 +18,8 @@ interface Violation {
     constraint: string;   // "CONSTRAINT_C4"
     message: string;      // description of the constraint
     detail: string;       // what exactly is wrong
+    file: string | null;  // full path of the file that declares the class (null when not found)
+    line: number | null;  // 1-based line of the class declaration
 }
 
 let output: vscode.OutputChannel;
@@ -239,6 +241,8 @@ class ViolationsViewProvider implements vscode.WebviewViewProvider {
         view.webview.onDidReceiveMessage(message => {
             if (message?.type === 'ready') {
                 this.post();
+            } else if (message?.type === 'open') {
+                this.open(message.file, message.line);
             }
         });
         view.onDidDispose(() => (this.view = undefined));
@@ -260,6 +264,23 @@ class ViolationsViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    /** Opens a file from the table at its line. Only files that are in the current result are opened. */
+    private async open(file: string, line: number | null): Promise<void> {
+        if (!this.violations.some(v => v.file === file)) {
+            return;
+        }
+        const position = new vscode.Position(Math.max(0, (line ?? 1) - 1), 0);
+        try {
+            await vscode.window.showTextDocument(vscode.Uri.file(file), {
+                selection: new vscode.Range(position, position),
+                preview: true,
+            });
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            vscode.window.showErrorMessage(`Could not open ${file}: ${reason}`);
+        }
+    }
+
     private post(): void {
         if (!this.view) {
             return;
@@ -269,7 +290,11 @@ class ViolationsViewProvider implements vscode.WebviewViewProvider {
             type: 'violations',
             folder: this.folder,
             fileCount: this.fileCount,
-            violations: this.violations,
+            // the table shows paths relative to the checked folder; the full path is kept for opening
+            violations: this.violations.map(v => ({
+                ...v,
+                relativeFile: v.file ? path.relative(this.folder, v.file) : null,
+            })),
         });
     }
 }
@@ -299,21 +324,29 @@ function getTableHtml(webview: vscode.Webview): string {
     th .arrow { opacity: 0.7; }
     tbody tr:hover td { background: var(--vscode-list-hoverBackground); }
     td.constraint { font-family: var(--vscode-editor-font-family); }
-    col.class { width: 16%; } col.constraint { width: 9%; } col.description { width: 27%; }
+    td.line { text-align: right; font-variant-numeric: tabular-nums; }
+    tbody tr.clickable { cursor: pointer; }
+    tbody tr.clickable td.file { color: var(--vscode-textLink-foreground); }
+    th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    th[data-key="line"] { text-align: right; }
+    col.class { width: 13%; } col.constraint { width: 9%; } col.description { width: 20%; }
+    col.file { width: 15%; } col.line { width: 6%; }
 </style>
 </head>
 <body>
 <div class="toolbar">
-    <input id="filter" placeholder="Filter by class, constraint or text…" aria-label="Filter">
+    <input id="filter" placeholder="Filter by class, constraint, file or text…" aria-label="Filter">
     <span id="status" class="status">Run “DDD: Check Compliance” to see violations here.</span>
 </div>
 <table>
-    <colgroup><col class="class"><col class="constraint"><col class="description"><col></colgroup>
+    <colgroup><col class="class"><col class="constraint"><col class="description"><col><col class="file"><col class="line"></colgroup>
     <thead><tr>
         <th data-key="className">Class <span class="arrow"></span></th>
         <th data-key="constraint">Constraint <span class="arrow"></span></th>
         <th data-key="message">Description <span class="arrow"></span></th>
         <th data-key="detail">Detail <span class="arrow"></span></th>
+        <th data-key="file">File <span class="arrow"></span></th>
+        <th data-key="line">Line <span class="arrow"></span></th>
     </tr></thead>
     <tbody id="rows"></tbody>
 </table>
@@ -332,10 +365,17 @@ function getTableHtml(webview: vscode.Webview): string {
     const shortConstraint = c => String(c).replace('CONSTRAINT_', '');      // "CONSTRAINT_C4" -> "C4"
     const constraintNumber = c => parseInt(shortConstraint(c).replace(/\\D/g, ''), 10) || 0;
 
+    function sortValue(v, key) {
+        if (key === 'constraint') return constraintNumber(v.constraint);
+        if (key === 'file') return v.relativeFile;
+        return v[key];
+    }
+
     function compare(a, b) {
-        const diff = sortKey === 'constraint'
-            ? constraintNumber(a.constraint) - constraintNumber(b.constraint)
-            : String(a[sortKey] ?? '').localeCompare(String(b[sortKey] ?? ''));
+        const x = sortValue(a, sortKey), y = sortValue(b, sortKey);
+        if (x == null || y == null) return (x == null) - (y == null);   // empty cells always last
+        let diff = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+        if (diff === 0 && sortKey === 'file') diff = (a.line ?? 0) - (b.line ?? 0);   // same file: by line
         return ascending ? diff : -diff;
     }
 
@@ -356,13 +396,21 @@ function getTableHtml(webview: vscode.Webview): string {
 
         const query = filter.value.trim().toLowerCase();
         const shown = result.violations
-            .filter(v => !query || [v.className, shortConstraint(v.constraint), v.message, v.detail]
+            .filter(v => !query || [v.className, shortConstraint(v.constraint), v.message, v.detail, v.relativeFile]
                 .some(text => String(text ?? '').toLowerCase().includes(query)))
             .sort(compare);
 
         for (const v of shown) {
             const tr = document.createElement('tr');
-            tr.append(cell(v.className), cell(shortConstraint(v.constraint), 'constraint'), cell(v.message), cell(v.detail));
+            const fileCell = cell(v.relativeFile, 'file');
+            if (v.file) fileCell.title = v.file;
+            tr.append(cell(v.className), cell(shortConstraint(v.constraint), 'constraint'), cell(v.message), cell(v.detail),
+                      fileCell, cell(v.line, 'line'));
+            if (v.file) {
+                // click a row to open its file at that line
+                tr.className = 'clickable';
+                tr.addEventListener('click', () => vscode.postMessage({ type: 'open', file: v.file, line: v.line }));
+            }
             rows.append(tr);
         }
 

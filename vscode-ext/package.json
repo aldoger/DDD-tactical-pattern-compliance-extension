@@ -15,7 +15,25 @@
         "command": "ddd-tactical-pattern-compliance.checkCompliance",
         "title": "DDD: Check Tactical Pattern Compliance"
       }
-    ]
+    ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "dddCompliance",
+          "title": "DDD Compliance",
+          "icon": "media/ddd.svg"
+        }
+      ]
+    },
+    "views": {
+      "dddCompliance": [
+        {
+          "type": "webview",
+          "id": "dddCompliance.violations",
+          "name": "Violations"
+        }
+      ]
+    }
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

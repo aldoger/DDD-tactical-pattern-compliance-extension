@@ -9,13 +9,16 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 {
     public class Violation
     {
-        public string ClassName { get; }    
+        public string ClassName { get; }
         public Constraint Constraint { get; }
         public string Message { get; }
         public string Detail { get; }
+        public string File { get; private set; }
+        public int? Line { get; private set; }   // 1-based, as the editor shows it
+
         public Violation(
             string className,
-            Constraint constraint, 
+            Constraint constraint,
             string message,
             string detail
         )
@@ -26,12 +29,19 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             Detail = detail;
         }
 
+        public void SetLocation(string file, int line)
+        {
+            File = file;
+            Line = line;
+        }
+
         public override string ToString()
         {
             return $"Class: {ClassName} " +
                 $"violates constraint: {(int)Constraint}. " +
-                $"Description: {Message}" +
-                $"Detail: {Detail}";
+                $"Description: {Message} " +
+                $"Detail: {Detail}" +
+                (File != null ? $" ({File}:{Line})" : "");
         }
     }
 
@@ -51,9 +61,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public List<Violation> Violations { get; set; }
     }
 
-    // Sends the whole ViolationList to VS Code as one JSON-RPC 2.0 notification:
-    //   Content-Length: <bytes>\r\n\r\n{"jsonrpc":"2.0","method":"ddd/violations","params":{"violations":[...]}}
-    // stdout is the channel, so nothing else may be written to stdout (log with Console.Error instead).
     public static class ViolationJsonRpcSender
     {
         public const string Method = "ddd/violations";
@@ -63,7 +70,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
 
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            
+
             Converters = { new JsonStringEnumConverter() }
         };
 

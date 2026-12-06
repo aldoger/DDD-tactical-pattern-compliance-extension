@@ -1,6 +1,7 @@
 ﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.main.CodeValidation;
 using DomainTacticalPatternCompliance.main.Identifier;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -93,6 +94,7 @@ namespace DomainTacticalPatternCompliance
             AggregateValidator aggregateValidator = new AggregateValidator();
             aggregateValidator.Validate(aggResult, vlist, domainModelList);
 
+            AddLocations(vlist.Violations, classes);
             return vlist;
         }
 
@@ -122,6 +124,30 @@ namespace DomainTacticalPatternCompliance
                     .EnumerateArray()
                     .Select(e => e.GetString())
                     .ToList();
+            }
+        }
+
+        // Fills in File and Line for each violation from the declaration of its class.
+        // A violation whose ClassName is not a class in the analyzed files (a factory method,
+        // an aggregate without a root such as "[Tag]") keeps File and Line as null.
+        private static void AddLocations(IEnumerable<Violation> violations, IEnumerable<BaseTypeDeclarationSyntax> classes)
+        {
+            var byName = new Dictionary<string, BaseTypeDeclarationSyntax>();
+            foreach (var c in classes)
+            {
+                // partial classes: the first declaration wins
+                if (!byName.ContainsKey(c.Identifier.Text)) byName.Add(c.Identifier.Text, c);
+            }
+
+            foreach (var v in violations)
+            {
+                if (v.ClassName == null || !byName.TryGetValue(v.ClassName, out var cls)) continue;
+
+                var span = cls.Identifier.GetLocation().GetLineSpan();
+                if (string.IsNullOrEmpty(span.Path)) continue;   // parsed without a file path
+
+                // Roslyn counts lines from 0; editors show them from 1.
+                v.SetLocation(span.Path, span.StartLinePosition.Line + 1);
             }
         }
 
