@@ -11,47 +11,34 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
         public void Validate(AggregateIdentificationResult aggResults, ViolationList vlist, DomainModelList domainList)
         {
-            // Validate constraint C17
             foreach (var aggregate in aggResults.StrictAggregates)
             {
                 ValidateConstraintC17(aggregate, vlist, domainList);
             }
 
-            // Validate constraint C18
             foreach (var aggregate in aggResults.StrictAggregates)
             {
                 ValidateConstraintC18(aggregate, vlist, domainList);
             }
 
-            // Validate constraint C19
             foreach (var aggregate in aggResults.StrictAggregates)
             {
                 ValidateConstraintC19(aggregate, aggResults, vlist);
             }
 
-            // Validate constraint C20
             foreach (var aggregate in aggResults.StrictAggregates)
             {
                 ValidateConstraintC20(aggregate, vlist);
             }
 
-            // Validate constraint C21
             foreach (var aggregate in aggResults.StrictAggregates)
             {
                 ValidateConstraintC21(aggregate, vlist);
             }
 
-            // Validate constraint C22
             ValidateConstraintC22(aggResults, vlist);
 
-            // Validate constraint C23
             ValidateConstraintC23(aggResults, vlist);
-
-            // Validate constraint C24
-            foreach (var aggregate in aggResults.StrictAggregates)
-            {
-                ValidateConstraintC24(aggregate, vlist);
-            }
         }
 
         private string WriteViolationDetailC17(string rootName, string actualPattern)
@@ -95,11 +82,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private string WriteViolationDetailC23(string rootName)
         {
             return $"Aggregate root {rootName} is not accessed by any repository, which violates the aggregate access constraint";
-        }
-
-        private string WriteViolationDetailC24(string memberName, string rootName)
-        {
-            return $"Aggregate member {memberName} of aggregate {rootName} belongs to a different bounded context, which violates the aggregate bounded context constraint";
         }
 
         // "designed as ValueObject" or "not identified as any domain object"
@@ -244,29 +226,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                         Constraint.CONSTRAINT_C23,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C23),
                         WriteViolationDetailC23(root)));
-                }
-            }
-        }
-
-        private void ValidateConstraintC24(AggregateCandidate aggregate, ViolationList vlist)
-        {
-            /*
-             The objects within an aggregate should not
-             be crosscutting different bounded contexts.
-             */
-            foreach (var member in aggregate.Members)
-            {
-                // TODO: bounded-context detection is not implemented yet.
-                // Set this to true when the member's bounded context differs from the root's.
-                bool inOtherBoundedContext = false;
-
-                if (inOtherBoundedContext)
-                {
-                    vlist.AddViolation(new Violation(
-                        member,
-                        Constraint.CONSTRAINT_C24,
-                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C24),
-                        WriteViolationDetailC24(member, AggregateName(aggregate))));
                 }
             }
         }
