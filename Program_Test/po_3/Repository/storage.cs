@@ -1,10 +1,12 @@
-namespace Library.Repository;
-public static class BookStorage
-{
-    
-}
+using System;
+using System.Collections.Generic;
 
-public static class MemberStorage
+namespace Library.Domain.Repositories;
+
+// In-memory backing store shared by the in-memory repositories.
+public sealed class LibraryStorage
 {
-    
+    public IDictionary<Guid, Book> Books { get; } = new Dictionary<Guid, Book>();
+    public IDictionary<Guid, Member> Members { get; } = new Dictionary<Guid, Member>();
+    public IDictionary<Guid, Loan> Loans { get; } = new Dictionary<Guid, Loan>();
 }
