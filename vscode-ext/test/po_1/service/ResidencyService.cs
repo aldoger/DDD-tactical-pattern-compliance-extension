@@ -1,10 +1,11 @@
 using System;
-using Residency.Domain.Entities;
+using Residency.Domain.Factories;
 
 namespace Residency.Domain.Services;
 
 public class ResidencyService
 {
+    public HumanFactory humanFactory;
     public void MoveIn(Human human, Residence residence)
     {
         Require(human, residence);

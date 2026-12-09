@@ -4,13 +4,11 @@ namespace Residency.Domain.ValueObjects;
 
 public class Address
 {
-    public string Street { get; }
-    public string City { get; }
-    public string Province { get; }
+    public string Street { get; set; }
+    public string City { get; set; }
+    public string Province { get; set; }
     public string PostalCode { get; set; }
-    public string Country { get; }
-
-    // Validation lives here so every instance is always valid.
+    public string Country { get; set; }
     private Address(string street, string city, string province, string postalCode, string country)
     {
         if (string.IsNullOrWhiteSpace(street))

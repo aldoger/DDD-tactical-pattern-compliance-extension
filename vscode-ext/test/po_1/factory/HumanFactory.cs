@@ -1,13 +1,19 @@
 using System;
-using Residency.Domain.Entities;
 
 namespace Residency.Domain.Factories;
 
 public class HumanFactory
 {
+    private List<string> addedNames = new List<string>();
     public Human Create(string name, int age)
     {
         Validate(name, age);
+        if (addedNames.Contains(name))
+        {
+            Console.WriteLine("Already exist");
+            return;
+        }
+        addedNames.Add(name);
         return new Human(Guid.NewGuid(), name.Trim(), age);
     }
 

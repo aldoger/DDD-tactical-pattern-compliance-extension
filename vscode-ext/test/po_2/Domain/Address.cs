@@ -1,50 +1,56 @@
 using System;
 
-namespace Domain;
+namespace ECommerce.Domain;
 
-public class Address
+// Value object: no identity, immutable; "changing" an address returns a new instance.
+public sealed class Address : IEquatable<Address>
 {
-    public string Town;
-    public string Street;
-    public string District;
-    public int PostCode;
+    public string Town { get; }
+    public string Street { get; }
+    public string District { get; }
+    public int PostCode { get; }
 
-    public Address(string town, string street, string district, int postcode)
+    public Address(string town, string street, string district, int postCode)
     {
-        this.Town = town;
-        this.Street = street;
-        this.District = district;
-        this.PostCode = postcode;
-    }
-    public override bool Equals(object obj)
-    {
-        //
-        // See the full list of guidelines at
-        //   http://go.microsoft.com/fwlink/?LinkID=85237
-        // and also the guidance for operator== at
-        //   http://go.microsoft.com/fwlink/?LinkId=85238
-        //
-        
-        if (obj == null || GetType() != obj.GetType())
-        {
-            return false;
-        }
-        
-        // TODO: write your implementation of Equals() here
-        throw new System.NotImplementedException();
-        return base.Equals (obj);
-    }
-    
-    // override object.GetHashCode
-    public override int GetHashCode()
-    {
-        // TODO: write your implementation of GetHashCode() here
-        throw new System.NotImplementedException();
-        return base.GetHashCode();
+        if (string.IsNullOrWhiteSpace(town))
+            throw new ArgumentException("Town is required.", nameof(town));
+        if (string.IsNullOrWhiteSpace(street))
+            throw new ArgumentException("Street is required.", nameof(street));
+        if (string.IsNullOrWhiteSpace(district))
+            throw new ArgumentException("District is required.", nameof(district));
+        if (postCode <= 0)
+            throw new ArgumentOutOfRangeException(nameof(postCode), "Post code must be positive.");
+
+        Town = town.Trim();
+        Street = street.Trim();
+        District = district.Trim();
+        PostCode = postCode;
     }
 
-    public Address ChangeAddress()
-    {
-        return new Address;
-    }
+    public Address WithTown(string town) => new Address(town, Street, District, PostCode);
+
+    public Address WithStreet(string street) => new Address(Town, street, District, PostCode);
+
+    public Address WithDistrict(string district) => new Address(Town, Street, district, PostCode);
+
+    public Address WithPostCode(int postCode) => new Address(Town, Street, District, postCode);
+
+    public bool IsInTown(string town) =>
+        string.Equals(Town, town?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    public bool Equals(Address? other) =>
+        other is not null &&
+        Town == other.Town &&
+        Street == other.Street &&
+        District == other.District &&
+        PostCode == other.PostCode;
+
+    public override bool Equals(object? obj) => Equals(obj as Address);
+
+    public override int GetHashCode() => HashCode.Combine(Town, Street, District, PostCode);
+
+    public static bool operator ==(Address? left, Address? right) => Equals(left, right);
+    public static bool operator !=(Address? left, Address? right) => !Equals(left, right);
+
+    public override string ToString() => $"{Street}, {District}, {Town} {PostCode}";
 }
