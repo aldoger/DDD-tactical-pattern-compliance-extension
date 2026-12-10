@@ -18,7 +18,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             ValidateConstraintC16(fc, domainList, vlist);
         }
 
-        // factory designed as a single method
         private string WriteViolationDetailC15(string methodName, string returnType)
         {
             if (string.IsNullOrEmpty(returnType))
@@ -26,7 +25,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Factory method {methodName} returns {returnType}, which is not an entity, value object, or aggregate root";
         }
 
-        // factory designed as a class
         private string WriteViolationDetailC15(string className, string methodName, string returnType)
         {
             if (string.IsNullOrEmpty(returnType))
@@ -46,11 +44,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var returnType = fc.MethodInfo.Facts?.ReturnType;
                 if (!IsEntityOrValueObjectOrAggregate(returnType, domainList))
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         fc.MethodInfo.MethodName,
                         Constraint.CONSTRAINT_C15,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C15),
-                        WriteViolationDetailC15(fc.MethodInfo.MethodName, returnType)));
+                        WriteViolationDetailC15(fc.MethodInfo.MethodName, returnType));
+                    violation.SetLocation(parser.GetFilePath(fc.MethodInfo.MethodDeclaration), fc.MethodInfo.MethodDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                    vlist.AddViolation(violation);
                 }
                 return;
             }
@@ -63,11 +63,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     var returnType = method.Facts?.ReturnType;
                     if (!IsEntityOrValueObjectOrAggregate(returnType, domainList))
                     {
-                        vlist.AddViolation(new Violation(
-                            fc.ClassInfo.ClassName,
-                            Constraint.CONSTRAINT_C15,
-                            ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C15),
-                            WriteViolationDetailC15(fc.ClassInfo.ClassName, method.MethodDeclaration.Identifier.Text, returnType)));
+                        Violation violation = new Violation(
+                             fc.ClassInfo.ClassName,
+                             Constraint.CONSTRAINT_C15,
+                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C15),
+                             WriteViolationDetailC15(fc.ClassInfo.ClassName, method.MethodName, returnType));
+                        violation.SetLocation(parser.GetFilePath(method.MethodDeclaration), method.MethodDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                        vlist.AddViolation(violation);
                     }
                 }
             }
@@ -87,23 +89,40 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             var domainModels = domainList.GetDomainModel(fc.ClassInfo.ClassName);
             if (domainModels == null || domainModels.Count <= 1) return;
 
+            string factoryName = fc.IsMethod && fc.MethodInfo != null
+                ? fc.MethodInfo.MethodName
+                : fc.ClassInfo.ClassName;
+
             // the other patterns this class is also designed as, e.g. "Entity, Repository"
             var otherPatterns = domainModels
                 .Where(dm => !(dm is Factory))
                 .Select(dm => dm.GetType().Name)
                 .Distinct()
                 .ToList();
-            if (otherPatterns.Count == 0) return;
+            if (otherPatterns.Count != 0)
+            {
+                Violation violation = new Violation(
+                   factoryName,
+                   Constraint.CONSTRAINT_C16,
+                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C16),
+                   WriteViolationDetailC16(factoryName, string.Join(", ", otherPatterns)));
+                 violation.SetLocation(parser.GetFilePath(fc.ClassInfo.ClassDeclaration), fc.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                 vlist.AddViolation(violation);
 
-            string factoryName = fc.IsMethod && fc.MethodInfo != null
-                ? fc.MethodInfo.MethodName
-                : fc.ClassInfo.ClassName;
+                return;
+            }
 
-            vlist.AddViolation(new Violation(
-                factoryName,
-                Constraint.CONSTRAINT_C16,
-                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C16),
-                WriteViolationDetailC16(factoryName, string.Join(", ", otherPatterns))));
+            var otherKind = fc.ClassInfo.OtherKinds.Where(k => k.Kind != DomainModelKind.Factory).Select(k => k.Kind.ToString()).Distinct().ToList();
+            if(otherKind.Count > 0)
+            {
+                Violation violation = new Violation(
+                   factoryName,
+                   Constraint.CONSTRAINT_C16,
+                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C16),
+                   WriteViolationDetailC16(factoryName, string.Join(", ", otherKind)));
+                violation.SetLocation(parser.GetFilePath(fc.ClassInfo.ClassDeclaration), fc.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
+            }
         }
     }
 }

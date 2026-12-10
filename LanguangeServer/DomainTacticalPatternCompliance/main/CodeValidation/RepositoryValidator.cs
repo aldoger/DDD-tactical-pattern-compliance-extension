@@ -72,22 +72,26 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             var properties = parser.GetProperties(rp.ClassInfo.ClassDeclaration);
             foreach (var property in properties)
             {
-                vlist.AddViolation(new Violation(
+                Violation violation = new Violation(
                     rp.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C13,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C13),
-                    WriteViolationDetailC13(rp.ClassInfo.ClassName, property.Identifier.Text)));
+                    WriteViolationDetailC13(rp.ClassInfo.ClassName, property.Identifier.Text));
+                violation.SetLocation(parser.GetFilePath(rp.ClassInfo.ClassDeclaration), property.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
             }
             var fields = parser.GetFields(rp.ClassInfo.ClassDeclaration);
             foreach (var field in fields)
             {
                 foreach (var f in field.Declaration.Variables)
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         rp.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C13,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C13),
-                        WriteViolationDetailC13(rp.ClassInfo.ClassName, f.Identifier.Text)));
+                        WriteViolationDetailC13(rp.ClassInfo.ClassName, f.Identifier.Text));
+                    violation.SetLocation(parser.GetFilePath(rp.ClassInfo.ClassDeclaration), f.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                    vlist.AddViolation(violation);
                 }
             }
         }
@@ -98,19 +102,33 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             var domainModels = domainList.GetDomainModel(rp.ClassInfo.ClassName);
             if (domainModels == null || domainModels.Count() <= 1) return;
 
-            // the other patterns this class is also designed as, e.g. "Entity, DomainService"
             var otherPatterns = domainModels
                 .Where(dm => !(dm is Repository))
                 .Select(dm => dm.GetType().Name)
                 .Distinct()
                 .ToList();
-            if (otherPatterns.Count == 0) return;
+            if (otherPatterns.Count != 0)
+            {
+                Violation violation = new Violation(
+                   rp.ClassInfo.ClassName,
+                   Constraint.CONSTRAINT_C14,
+                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
+                   WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherPatterns)));
+                violation.SetLocation(parser.GetFilePath(rp.ClassInfo.ClassDeclaration), rp.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
+            }
 
-            vlist.AddViolation(new Violation(
-                rp.ClassInfo.ClassName,
-                Constraint.CONSTRAINT_C14,
-                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
-                WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherPatterns))));
+            var otherKind = rp.ClassInfo.OtherKinds.Where(k => k.Kind != DomainModelKind.Repository).Select(k => k.Kind.ToString()).Distinct().ToList();
+            if (otherKind.Count > 0)
+            {
+                Violation violation = new Violation(
+                   rp.ClassInfo.ClassName,
+                   Constraint.CONSTRAINT_C14,
+                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
+                   WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherKind)));
+                violation.SetLocation(parser.GetFilePath(rp.ClassInfo.ClassDeclaration), rp.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
+            }
         }
     }
 }

@@ -65,11 +65,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     if (Util.Util.ContainsId(f.Identifier.Text)) return;
                 }
             }
-            vlist.AddViolation(new Violation(
+            Violation violation = new Violation(
                 de.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C5,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C5),
-                WriteViolationDetailC5(de.ClassInfo.ClassName)));
+                WriteViolationDetailC5(de.ClassInfo.ClassName));
+            violation.SetLocation(parser.GetFilePath(de.ClassInfo.ClassDeclaration), de.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+            vlist.AddViolation(violation);
         }
 
         private void ValidateConstraintC6(DomainEvent de, ViolationList vlist)
@@ -91,11 +93,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             }
             if (totalIdProperties == 0)
             {
-                vlist.AddViolation(new Violation(
-                    de.ClassInfo.ClassName,
-                    Constraint.CONSTRAINT_C6,
-                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C6),
-                    WriteViolationDetailC6(de.ClassInfo.ClassName)));
+                Violation violation = new Violation(
+                     de.ClassInfo.ClassName,
+                     Constraint.CONSTRAINT_C6,
+                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C6),
+                     WriteViolationDetailC6(de.ClassInfo.ClassName));
+                violation.SetLocation(parser.GetFilePath(de.ClassInfo.ClassDeclaration), de.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
             }
         }
 
@@ -112,11 +116,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (parser.IsTemporalSyntax(field)) return;
             }
-            vlist.AddViolation(new Violation(
-                de.ClassInfo.ClassName,
-                Constraint.CONSTRAINT_C7,
-                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C7),
-                WriteViolationDetailC7(de.ClassInfo.ClassName)));
+            Violation violation = new Violation(
+                 de.ClassInfo.ClassName,
+                 Constraint.CONSTRAINT_C7,
+                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C7),
+                 WriteViolationDetailC7(de.ClassInfo.ClassName));
+            violation.SetLocation(parser.GetFilePath(de.ClassInfo.ClassDeclaration), de.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+            vlist.AddViolation(violation);
         }
 
         private void ValidateConstraintC8(DomainEvent de, ViolationList vlist)
@@ -127,11 +133,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (!parser.IsPropertyImmutable(property))
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         de.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C8,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C8),
-                        WriteViolationDetailC8(de.ClassInfo.ClassName, property.Identifier.Text)));
+                        WriteViolationDetailC8(de.ClassInfo.ClassName, property.Identifier.Text));
+                    violation.SetLocation(parser.GetFilePath(de.ClassInfo.ClassDeclaration), property.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                    vlist.AddViolation(violation);
                 }
             }
             var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
@@ -142,11 +150,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     // one field declaration can declare several variables (private int a, b;)
                     foreach (var f in field.Declaration.Variables)
                     {
-                        vlist.AddViolation(new Violation(
+                        Violation violation = new Violation(
                             de.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C8,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C8),
-                            WriteViolationDetailC8(de.ClassInfo.ClassName, f.Identifier.Text)));
+                            WriteViolationDetailC8(de.ClassInfo.ClassName, f.Identifier.Text));
+                        violation.SetLocation(parser.GetFilePath(de.ClassInfo.ClassDeclaration), f.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                        vlist.AddViolation(violation);
                     }
                 }
             }
@@ -161,11 +171,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
             if (!hasPublisher || !hasSubscriber)
             {
-                vlist.AddViolation(new Violation(
+                Violation violation = new Violation(
                     de.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C9,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C9),
-                    WriteViolationDetailC9(de.ClassInfo.ClassName, hasPublisher, hasSubscriber)));
+                    WriteViolationDetailC9(de.ClassInfo.ClassName, hasPublisher, hasSubscriber));
+                violation.SetLocation(parser.GetFilePath(de.ClassInfo.ClassDeclaration), de.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
             }
         }
     }

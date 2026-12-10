@@ -290,5 +290,10 @@ global using global::System.Threading.Tasks;
 
             return name is not null && TemporalNames.Contains(name);
         }
+
+        public string GetFilePath(SyntaxNode node)
+        {
+            return node.SyntaxTree.FilePath;
+        }
     }
 }

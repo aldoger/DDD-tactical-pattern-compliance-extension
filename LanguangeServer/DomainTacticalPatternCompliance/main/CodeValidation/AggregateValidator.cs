@@ -100,15 +100,24 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
         private void ValidateConstraintC17(AggregateCandidate aggregate, ViolationList vlist, DomainModelList domainList)
         {
-            if (aggregate.Root == null) return;   // a missing root is reported by C20
+            if (aggregate.Root == null)
+            {
+                vlist.AddViolation(new Violation(
+                    AggregateName(aggregate),
+                    Constraint.CONSTRAINT_C17,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C17),
+                    WriteViolationDetailC17(AggregateName(aggregate), "not identified as any domain object")));
+                return;
+            }
             var domain = domainList.GetDomainModelFirst(aggregate.Root);
             if (domain == null || domain is not Entity)
             {
-                vlist.AddViolation(new Violation(
+                Violation violation = new Violation(
                     aggregate.Root,
                     Constraint.CONSTRAINT_C17,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C17),
-                    WriteViolationDetailC17(aggregate.Root, DescribePattern(domain))));
+                    WriteViolationDetailC17(aggregate.Root, DescribePattern(domain)));
+                vlist.AddViolation(violation);
             }
         }
 
@@ -120,11 +129,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var domain = domainList.GetDomainModelFirst(part);
                 if (domain is not Entity && domain is not ValueObject)
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         part,
                         Constraint.CONSTRAINT_C18,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C18),
-                        WriteViolationDetailC18(part, AggregateName(aggregate), DescribePattern(domain))));
+                        WriteViolationDetailC18(part, AggregateName(aggregate), DescribePattern(domain)));
+                    vlist.AddViolation(violation);
                 }
             }
         }
@@ -144,11 +154,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
                 if (outsideHolders.Count > 0)
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         part,
                         Constraint.CONSTRAINT_C19,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
-                        WriteViolationDetailC19(part, AggregateName(aggregate), string.Join(", ", outsideHolders))));
+                        WriteViolationDetailC19(part, AggregateName(aggregate), string.Join(", ", outsideHolders)));
+                    vlist.AddViolation(violation);
                 }
             }
         }
@@ -160,11 +171,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             if (roots.Count == 1) return;
 
             var name = AggregateName(aggregate);
-            vlist.AddViolation(new Violation(
+            Violation violation = new Violation(
                 name,
                 Constraint.CONSTRAINT_C20,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C20),
-                WriteViolationDetailC20(name, roots.Count, string.Join(", ", roots))));
+                WriteViolationDetailC20(name, roots.Count, string.Join(", ", roots)));
+            vlist.AddViolation(violation);
         }
 
         private void ValidateConstraintC21(AggregateCandidate aggregate, ViolationList vlist)
@@ -177,11 +189,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             if (hasRoot && otherMembers.Count == 0) return;
 
             var name = AggregateName(aggregate);
-            vlist.AddViolation(new Violation(
-                name,
-                Constraint.CONSTRAINT_C21,
-                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C21),
-                WriteViolationDetailC21(name, hasRoot, otherMembers.Count, string.Join(", ", otherMembers))));
+            Violation violation = new Violation(
+                 name,
+                 Constraint.CONSTRAINT_C21,
+                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C21),
+                 WriteViolationDetailC21(name, hasRoot, otherMembers.Count, string.Join(", ", otherMembers)));
+            vlist.AddViolation(violation);
         }
 
         private void ValidateConstraintC22(AggregateIdentificationResult aggResult, ViolationList vlist)
@@ -192,11 +205,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var root = aggregate.Root;
                 if (root != null && aggResult.FactoriesCreating(root).Count == 0)
                 {
-                    vlist.AddViolation(new Violation(
-                        root,
-                        Constraint.CONSTRAINT_C22,
-                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
-                        WriteViolationDetailC22(root, root)));
+                    Violation violation = new Violation(
+                         root,
+                         Constraint.CONSTRAINT_C22,
+                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
+                         WriteViolationDetailC22(root, AggregateName(aggregate)));
+                    vlist.AddViolation(violation);
                 }
 
                 var parts = aggregate.Parts;
@@ -204,11 +218,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 {
                     if (aggResult.FactoriesCreating(part).Count == 0)
                     {
-                        vlist.AddViolation(new Violation(
-                            part,
-                            Constraint.CONSTRAINT_C22,
-                            ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
-                            WriteViolationDetailC22(part, AggregateName(aggregate))));
+                        Violation violation = new Violation(
+                             part,
+                             Constraint.CONSTRAINT_C22,
+                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
+                             WriteViolationDetailC22(part, AggregateName(aggregate)));
+                        vlist.AddViolation(violation);
                     }
                 }
             }
@@ -221,11 +236,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var root = aggregate.Root;
                 if (root != null && aggResult.RepositoriesAccessing(root).Count == 0)
                 {
-                    vlist.AddViolation(new Violation(
-                        root,
-                        Constraint.CONSTRAINT_C23,
-                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C23),
-                        WriteViolationDetailC23(root)));
+                    Violation violation = new Violation(
+                         root,
+                         Constraint.CONSTRAINT_C23,
+                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C23),
+                         WriteViolationDetailC23(root));
+                    vlist.AddViolation(violation);
                 }
             }
         }

@@ -12,7 +12,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
     {
         public string MethodName;
         public MethodDeclarationSyntax MethodDeclaration;
-        public List<MethodStereotype> Stereotype =  new();
+        public List<MethodStereotype> Stereotype = new();
         public MethodFacts? Facts;
         public void AddStereotype(MethodStereotype stereotype)
         {
@@ -38,7 +38,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
     public class ClassStructureInfo
     {
         public string ClassName;
-        public ClassDeclarationSyntax ClassDeclaration; 
+        public ClassDeclarationSyntax ClassDeclaration;
         public string? BaseClassName;
         public int TotalAccesor;
         public int TotalMutator;
@@ -46,6 +46,9 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public bool HasFactoryMethods;
         public List<MethodStructureInfo> Methods;
         public List<ClassStereotype> Stereotype = new();
+        public DomainModelKind? MainKind;
+        public List<DomainModelIdentifier.KindScore> OtherKinds = new();
+
         public void AddMethod(MethodStructureInfo method)
         {
             Methods.Add(method);
@@ -57,6 +60,11 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public void AddStereotype(ClassStereotype stereotype)
         {
             Stereotype.Add(stereotype);
+        }
+        public void SetDomainModelKinds(DomainModelKind mainKind, IEnumerable<DomainModelIdentifier.KindScore> otherKinds)
+        {
+            MainKind = mainKind;
+            OtherKinds = otherKinds.ToList();
         }
         public ClassStructureInfo(string className, string? baseClass, ClassDeclarationSyntax classDeclarationSyntax)
         {

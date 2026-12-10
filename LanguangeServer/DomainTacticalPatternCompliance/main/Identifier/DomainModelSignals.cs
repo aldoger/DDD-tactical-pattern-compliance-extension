@@ -74,7 +74,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         {
             string ownName = type.Identifier.Text;
             var evidence = DomainEventTypeCollector.EvidenceFor(domainEvents, ownName);
-            var eventInfo = DomainEventTypeCollector.InfoFor(domainEvents, ownName);   // publishers and subscribers, found first
+            var eventInfo = DomainEventTypeCollector.InfoFor(domainEvents, ownName);  
 
             var state = GetStateMembers(type).ToList();
             var publicMethods = GetPublicMethods(type).ToList();

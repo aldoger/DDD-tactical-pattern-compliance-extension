@@ -14,7 +14,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public string Message { get; }
         public string Detail { get; }
         public string File { get; private set; }
-        public int? Line { get; private set; }   // 1-based, as the editor shows it
+        public int? Line { get; private set; }  
 
         public Violation(
             string className,

@@ -34,7 +34,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         public static void IdentifyDomainModels(
             ClassStructureInfo classStructureInfo,
             DomainModelList domainModelList,
-            IReadOnlyDictionary<string, DomainEventInfo>? domainEvents = null   // from DomainEventTypeCollector.CollectDetailed
+            IReadOnlyDictionary<string, DomainEventInfo>? domainEvents = null 
         )
         {
             var cls = ClassMemberContext.From(classStructureInfo.ClassDeclaration);
@@ -46,7 +46,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             if (decision.Kind is null) return;
 
-            Register(decision.Kind.Value, classStructureInfo, domainModelList, domainEvents);
+            Register(decision.Kind.Value, decision.Ranked, classStructureInfo, domainModelList, domainEvents);
         }
 
         // ------------------------------------------------------------ decision
@@ -61,7 +61,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             if (s.ExplicitKind is { } explicitKind)
                 return new Decision(explicitKind, ranked, "explicit attribute");
 
-            // Combined method for domain events: data-holder stereotype + characteristics of the pattern.
             if (IsDomainEvent(s, stereotypes))
                 return new Decision(DomainModelKind.DomainEvent, ranked, DomainEventReason(s, stereotypes));
 
@@ -77,18 +76,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return new Decision(best.Kind, ranked, "scored");
         }
 
-        // ------------------------------------------------------------ domain event (combined method)
-
-        /// <summary>Data Class or Data Provider: the class mainly holds data (Dragan et al., 2010).</summary>
         public static bool IsDataHolder(IReadOnlyCollection<ClassStereotype> st) =>
             st.Contains(ClassStereotype.DataClass) || st.Contains(ClassStereotype.DataProvider);
 
-        /// <summary>
-        /// Combined rule: a data-holder stereotype, state that is immutable or set only in constructors, and a
-        /// publisher or a subscriber (or an explicit event marker such as IDomainEvent).
-        /// An Id member and a DateTime support the decision but are not required: Listing 18-1 has neither.
-        /// Publisher OR subscriber is enough here; constraint C9 later demands publisher AND subscriber.
-        /// </summary>
         public static bool IsDomainEvent(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st) =>
             IsDataHolder(st) && s.IsImmutableOrSetOnce && (s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent);
 
@@ -248,9 +238,12 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         // ------------------------------------------------------------ registration
 
-        private static void Register(DomainModelKind kind, ClassStructureInfo info, DomainModelList list,
+        private static void Register(DomainModelKind kind, IReadOnlyList<KindScore> ranked,
+                                     ClassStructureInfo info, DomainModelList list,
                                      IReadOnlyDictionary<string, DomainEventInfo>? domainEvents)
         {
+            info.SetDomainModelKinds(kind, ranked.Where(x => x.Kind != kind));
+
             switch (kind)
             {
                 case DomainModelKind.Factory:

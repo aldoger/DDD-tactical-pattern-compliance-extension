@@ -43,11 +43,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     if (Util.Util.ContainsId(f.Identifier.Text)) return;
                 }
             }
-            vlist.AddViolation(new Violation(
+            Violation violation = new Violation(
                 entity.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C1,
                 ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C1),
-                WriteViolationDetailC1(entity.ClassInfo.ClassName)));
+                WriteViolationDetailC1(entity.ClassInfo.ClassName));
+            violation.SetLocation(parser.GetFilePath(entity.ClassInfo.ClassDeclaration), entity.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+            vlist.AddViolation(violation);
         }
 
         private void ValidateConstraintC2(Entity entity, ViolationList vlist)
@@ -69,11 +71,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             }
             if (countPropertyId == 0)
             {
-                vlist.AddViolation(new Violation(
-                    entity.ClassInfo.ClassName,
-                    Constraint.CONSTRAINT_C2,
-                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C2),
-                    WriteViolationDetailC2(entity.ClassInfo.ClassName)));
+                Violation violation = new Violation(
+                     entity.ClassInfo.ClassName,
+                     Constraint.CONSTRAINT_C2,
+                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C2),
+                     WriteViolationDetailC2(entity.ClassInfo.ClassName));
+                violation.SetLocation(parser.GetFilePath(entity.ClassInfo.ClassDeclaration), entity.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
             }
         }
     }

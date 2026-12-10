@@ -34,22 +34,26 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             var properties = parser.GetProperties(ds.ClassInfo.ClassDeclaration);
             foreach (var property in properties)
             {
-                vlist.AddViolation(new Violation(
+                Violation violation = new Violation(
                     ds.ClassInfo.ClassName,
                     Constraint.CONSTRAINT_C10,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C10),
-                    WriteViolationDetailC10(ds.ClassInfo.ClassName, property.Identifier.Text)));
+                    WriteViolationDetailC10(ds.ClassInfo.ClassName, property.Identifier.Text));
+                violation.SetLocation(parser.GetFilePath(ds.ClassInfo.ClassDeclaration), property.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
             }
             var fields = parser.GetFields(ds.ClassInfo.ClassDeclaration);
             foreach (var field in fields)
             {
                 foreach (var f in field.Declaration.Variables)
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         ds.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C10,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C10),
-                        WriteViolationDetailC10(ds.ClassInfo.ClassName, f.Identifier.Text)));
+                        WriteViolationDetailC10(ds.ClassInfo.ClassName, f.Identifier.Text));
+                    violation.SetLocation(parser.GetFilePath(ds.ClassInfo.ClassDeclaration), f.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                    vlist.AddViolation(violation);
                 }
             }
         }
@@ -65,13 +69,28 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 .Select(dm => dm.GetType().Name)
                 .Distinct()
                 .ToList();
-            if (otherPatterns.Count == 0) return;
+            if (otherPatterns.Count != 0)
+            {
+                Violation violation = new Violation(
+                   ds.ClassInfo.ClassName,
+                   Constraint.CONSTRAINT_C11,
+                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C11),
+                   WriteViolationDetailC11(ds.ClassInfo.ClassName, string.Join(", ", otherPatterns)));
+                violation.SetLocation(parser.GetFilePath(ds.ClassInfo.ClassDeclaration), ds.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
+            } 
 
-            vlist.AddViolation(new Violation(
-                ds.Name,
-                Constraint.CONSTRAINT_C11,
-                ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C11),
-                WriteViolationDetailC11(ds.Name, string.Join(", ", otherPatterns))));
+            var otherKind = ds.ClassInfo.OtherKinds.Where(k => k.Kind != DomainModelKind.DomainService).Select(k => k.Kind.ToString()).Distinct().ToList();
+            if (otherKind.Count > 0)
+            {
+                Violation violation = new Violation(
+                   ds.ClassInfo.ClassName,
+                   Constraint.CONSTRAINT_C11,
+                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C11),
+                   WriteViolationDetailC11(ds.ClassInfo.ClassName, string.Join(", ", otherKind)));
+                violation.SetLocation(parser.GetFilePath(ds.ClassInfo.ClassDeclaration), ds.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                vlist.AddViolation(violation);
+            }
         }
     }
 }

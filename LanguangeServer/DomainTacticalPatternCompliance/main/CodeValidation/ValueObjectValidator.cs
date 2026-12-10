@@ -35,11 +35,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (Util.Util.ContainsId(property.Identifier.Text))
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         vo.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C3,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C3),
-                        WriteViolationDetailC3(vo.ClassInfo.ClassName, property.Identifier.Text)));
+                        WriteViolationDetailC3(vo.ClassInfo.ClassName, property.Identifier.Text));
+                    violation.SetLocation(parser.GetFilePath(vo.ClassInfo.ClassDeclaration), property.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                    vlist.AddViolation(violation);
                 }
             }
             var fields = parser.GetFields(vo.ClassInfo.ClassDeclaration);
@@ -49,11 +51,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 {
                     if (Util.Util.ContainsId(f.Identifier.Text))
                     {
-                        vlist.AddViolation(new Violation(
+                        Violation violation = new Violation(
                             vo.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C3,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C3),
-                            WriteViolationDetailC3(vo.ClassInfo.ClassName, f.Identifier.Text)));
+                            WriteViolationDetailC3(vo.ClassInfo.ClassName, f.Identifier.Text));
+                        violation.SetLocation(parser.GetFilePath(vo.ClassInfo.ClassDeclaration), f.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                        vlist.AddViolation(violation);
                     }
                 }
             }
@@ -67,11 +71,13 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (!parser.IsPropertyImmutable(property))
                 {
-                    vlist.AddViolation(new Violation(
+                    Violation violation = new Violation(
                         vo.ClassInfo.ClassName,
                         Constraint.CONSTRAINT_C4,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C4),
-                        WriteViolationDetailC4(vo.ClassInfo.ClassName, property.Identifier.Text)));
+                        WriteViolationDetailC4(vo.ClassInfo.ClassName, property.Identifier.Text));
+                    violation.SetLocation(parser.GetFilePath(vo.ClassInfo.ClassDeclaration), property.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                    vlist.AddViolation(violation);
                 }
             }
             var fields = parser.GetFields(vo.ClassInfo.ClassDeclaration);
@@ -79,14 +85,15 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             {
                 if (!parser.IsFieldImmutable(field))
                 {
-                    // one field declaration can declare several variables (private int a, b;)
                     foreach (var f in field.Declaration.Variables)
                     {
-                        vlist.AddViolation(new Violation(
+                        Violation violation = new Violation(
                             vo.ClassInfo.ClassName,
                             Constraint.CONSTRAINT_C4,
                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C4),
-                            WriteViolationDetailC4(vo.ClassInfo.ClassName, f.Identifier.Text)));
+                            WriteViolationDetailC4(vo.ClassInfo.ClassName, f.Identifier.Text));
+                        violation.SetLocation(parser.GetFilePath(vo.ClassInfo.ClassDeclaration), f.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                        vlist.AddViolation(violation);
                     }
                 }
             }
