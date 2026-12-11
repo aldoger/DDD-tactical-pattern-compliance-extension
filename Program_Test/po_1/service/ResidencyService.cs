@@ -1,11 +1,30 @@
 using System;
+using System.Collections.Generic;
 using Residency.Domain.Factories;
 
 namespace Residency.Domain.Services;
 
+// C10 test: a domain service must be stateless, but this one keeps state
+
+// in public/private fields and in properties.
 public class ResidencyService
 {
-    public HumanFactory humanFactory;
+    public HumanFactory humanFactory;                               // C10 (field)
+    private readonly List<string> _auditLog = new();                // C10 (field)
+    private Guid? _lastMovedHumanId;                                // C10 (field)
+
+    public int MoveCount { get; private set; }                      // C10 (property)
+    public DateTime? LastOperationAt { get; private set; }          // C10 (property)
+    public IReadOnlyList<string> AuditLog => _auditLog;             // C10 (property)
+
+    private void Track(string operation, Human human)
+    {
+        MoveCount++;
+        LastOperationAt = DateTime.UtcNow;
+        _lastMovedHumanId = human.Id;
+        _auditLog.Add($"{LastOperationAt:O} {operation} {human.Id}");
+    }
+
     public void MoveIn(Human human, Residence residence)
     {
         Require(human, residence);
@@ -19,6 +38,7 @@ public class ResidencyService
 
         residence.AddResident(human.Id);
         human.AssignResidence(residence.Id);
+        Track("MoveIn", human);
     }
 
     public void MoveOut(Human human, Residence residence)
@@ -30,6 +50,7 @@ public class ResidencyService
 
         residence.RemoveResident(human.Id);
         human.ClearResidence();
+        Track("MoveOut", human);
     }
 
     public void Transfer(Human human, Residence from, Residence to)
@@ -50,6 +71,7 @@ public class ResidencyService
         from.RemoveResident(human.Id);
         to.AddResident(human.Id);
         human.AssignResidence(to.Id);
+        Track("Transfer", human);
     }
 
     public void AppointHead(Human human, Residence residence)

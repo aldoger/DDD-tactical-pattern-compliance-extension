@@ -11,7 +11,12 @@ namespace Residency.Domain.Repositories;
 
 public class InMemoryResidenceRepository : IResidenceRepository
 {
-    private readonly ConcurrentDictionary<Guid, Residence> _store = new();
+    // C13 test: a repository should not have attributes of its own.
+    private readonly ConcurrentDictionary<Guid, Residence> _store = new(); // C13 (field)
+    private int _version;                                                  // C13 (field)
+
+    public int Count => _store.Count;                                      // C13 (property)
+    public int Version => _version;                                        // C13 (property)
 
     public Task<Residence?> GetByIdAsync(Guid id, CancellationToken ct = default) =>
         Task.FromResult(_store.GetValueOrDefault(id));
@@ -26,6 +31,7 @@ public class InMemoryResidenceRepository : IResidenceRepository
     {
         if (!_store.TryAdd(residence.Id, residence))
             throw new InvalidOperationException($"Residence {residence.Id} already exists.");
+        _version++;
         return Task.CompletedTask;
     }
 
@@ -34,6 +40,7 @@ public class InMemoryResidenceRepository : IResidenceRepository
         if (!_store.ContainsKey(residence.Id))
             throw new KeyNotFoundException($"Residence {residence.Id} not found.");
         _store[residence.Id] = residence;
+        _version++;
         return Task.CompletedTask;
     }
 
