@@ -1,4 +1,4 @@
-﻿using DomainTacticalPatternCompliance.main.StructureInfo;
+using DomainTacticalPatternCompliance.main.StructureInfo;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -161,19 +161,13 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         public int CollaboratorsOnly => Collaborators - Controllers;
     }
 
-    public class ClassStereotypeIdentifier
+    public static class ClassStereotypeIdentifier
     {
-        private readonly ClassThresholds _thresholds;
+        private static readonly ClassThresholds DefaultThresholds = new();
 
-        public ClassStereotypeIdentifier() : this(new ClassThresholds()) { }
-
-        public ClassStereotypeIdentifier(ClassThresholds thresholds)
+        public static void IdentifyStereotype(ClassStructureInfo classStructure, ClassThresholds? thresholds = null)
         {
-            _thresholds = thresholds;
-        }
-
-        public void IdentifyStereotype(ClassStructureInfo classStructure)
-        {
+            thresholds ??= DefaultThresholds;
             MethodCounts c = CountMethods(classStructure);
 
             // Keep the summary fields on the class info in sync
@@ -190,7 +184,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             if (IsFactory(c)) AddOnce(classStructure, ClassStereotype.Factory);
             if (IsController(c)) AddOnce(classStructure, ClassStereotype.Controller);
             if (IsPureController(c)) AddOnce(classStructure, ClassStereotype.PureController);
-            if (IsLargeClass(c)) AddOnce(classStructure, ClassStereotype.LargeClass);
+            if (IsLargeClass(c, thresholds)) AddOnce(classStructure, ClassStereotype.LargeClass);
             if (IsLazyClass(c)) AddOnce(classStructure, ClassStereotype.LazyClass);
             if (IsDegenerate(c)) AddOnce(classStructure, ClassStereotype.Degenerate);
             if (IsDataClass(c)) AddOnce(classStructure, ClassStereotype.DataClass);
@@ -203,7 +197,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         // ---------------- class rules ----------------
 
-        private bool IsEntity(MethodCounts c)
+        private static bool IsEntity(MethodCounts c)
         {
             if (c.NonGetAccessors == 0 || c.NonSetMutators == 0)
                 return false;
@@ -222,7 +216,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return true;
         }
 
-        private bool IsMinimalEntity(MethodCounts c)
+        private static bool IsMinimalEntity(MethodCounts c)
         {
             if (c.AllMethods - (c.Getters + c.Setters + c.Commands) != 0) return false;
             if (c.Getters == 0 || c.Setters == 0 || c.Commands == 0) return false;
@@ -230,30 +224,30 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return true;
         }
 
-        private bool IsDataProvider(MethodCounts c)
+        private static bool IsDataProvider(MethodCounts c)
             => c.Accessors > 2 * c.Mutators && c.Factories > 0;
 
-        private bool IsCommander(MethodCounts c)
+        private static bool IsCommander(MethodCounts c)
             => (c.Mutators > 2 * c.Accessors) && (c.Mutators > 2 * (c.Controllers + c.Factories));
 
-        private bool IsBoundary(MethodCounts c)
+        private static bool IsBoundary(MethodCounts c)
             => (c.Collaborators > c.NonCollaborators)
             && (c.Factories < 0.5 * c.AllMethods)
             && (c.Controllers < 0.33 * c.AllMethods);
 
-        private bool IsFactory(MethodCounts c)
+        private static bool IsFactory(MethodCounts c)
             => c.Factories > 0.67 * c.AllMethods;
 
-        private bool IsController(MethodCounts c)
+        private static bool IsController(MethodCounts c)
             => (c.Controllers + c.Factories > 0.67 * c.AllMethods)
             && (c.Accessors != 0 || c.Mutators != 0);
 
-        private bool IsPureController(MethodCounts c)
+        private static bool IsPureController(MethodCounts c)
             => (c.Controllers + c.Factories != 0)
             && (c.Accessors + c.Mutators + c.CollaboratorsOnly == 0)
             && (c.Controllers != 0);
 
-        private bool IsLargeClass(MethodCounts c)
+        private static bool IsLargeClass(MethodCounts c, ClassThresholds thresholds)
         {
             int accPlusMut = c.Accessors + c.Mutators;
             int facPlusCon = c.Controllers + c.Factories;
@@ -263,10 +257,10 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 (0.2 * c.AllMethods < facPlusCon) && (facPlusCon < 0.67 * c.AllMethods) &&
                 c.Factories != 0 && c.Controllers != 0 && c.Accessors != 0 && c.Mutators != 0;
 
-            return balanced && c.AllMethods > _thresholds.MethodsPerClassThreshold;
+            return balanced && c.AllMethods > thresholds.MethodsPerClassThreshold;
         }
 
-        private bool IsLazyClass(MethodCounts c)
+        private static bool IsLazyClass(MethodCounts c)
         {
             if (c.AllMethods == 0) return false;
 
@@ -276,16 +270,16 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return (c.Getters + c.Setters != 0) && degenerateRatio > 0.33 && otherRatio <= 0.2;
         }
 
-        private bool IsDegenerate(MethodCounts c)
+        private static bool IsDegenerate(MethodCounts c)
             => c.AllMethods > 0 && (c.Degenerates / (double)c.AllMethods) > 0.5;
 
-        private bool IsDataClass(MethodCounts c)
+        private static bool IsDataClass(MethodCounts c)
             => (c.AllMethods - (c.Getters + c.Setters) == 0) && (c.Getters + c.Setters != 0);
 
-        private bool IsSmallClass(MethodCounts c)
+        private static bool IsSmallClass(MethodCounts c)
             => c.AllMethods > 0 && c.AllMethods < 3;
 
-        private bool IsEmpty(MethodCounts c)
+        private static bool IsEmpty(MethodCounts c)
             => c.AllMethods == 0;
 
         // ---------------- counting ----------------

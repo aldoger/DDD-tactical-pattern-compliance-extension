@@ -39,7 +39,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         {
             var cls = ClassMemberContext.From(classStructureInfo.ClassDeclaration);
             foreach (var m in classStructureInfo.Methods) m.Analyze(cls);
-            new ClassStereotypeIdentifier().IdentifyStereotype(classStructureInfo);
+            ClassStereotypeIdentifier.IdentifyStereotype(classStructureInfo);
 
             var signals = DomainModelSignalExtractor.Extract(classStructureInfo.ClassDeclaration, domainEvents);
             var decision = Decide(signals, classStructureInfo.Stereotype);

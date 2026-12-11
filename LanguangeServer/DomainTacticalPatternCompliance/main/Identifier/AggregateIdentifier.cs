@@ -326,9 +326,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         private readonly Dictionary<SyntaxNode, MethodStructureInfo> _methodInfos = new();
         private readonly Dictionary<string, List<string>> _repoAccess = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<string>> _factoryCreated = new(StringComparer.Ordinal);
-        /// <summary>[EKSTENSI] repository → (entity/VO → jumlah method yang menyebutnya di signature).</summary>
         private readonly Dictionary<string, Dictionary<string, int>> _repoSignatureHits = new(StringComparer.Ordinal);
-        /// <summary>[EKSTENSI] interface (simbol, termasuk argumen generic) → class domain yang mengimplementasikannya.</summary>
         private readonly Dictionary<ISymbol, List<string>> _implementations = new(SymbolEqualityComparer.Default);
         private static readonly IReadOnlyDictionary<string, int> NoHits = new Dictionary<string, int>();
         public IReadOnlyDictionary<string, IReadOnlyList<string>> RepositoryAccessSnapshot() => Freeze(_repoAccess);
@@ -410,7 +408,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                         .ToList();
                     foreach (var n in names.Where(Entities.Contains))
                         AddUnique(_repoAccess, n, repo);
-                    // [EKSTENSI] dipakai Fase 2 untuk menentukan Repository.AccessedType
                     foreach (var n in names.Where(x => Entities.Contains(x) || ValueObjects.Contains(x)))
                         hits[n] = hits.GetValueOrDefault(n) + 1;
                 }
@@ -427,8 +424,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                         AddUnique(_factoryCreated, n, factory);
                 }
 
-            // [EKSTENSI] interface → implementasi, supaya pemanggilan lewat interface (dependency injection),
-            // mis. IOrderRepository.GetById(...), tetap tercatat sebagai pemakaian OrderRepository.
             foreach (var name in DomainServices.Concat(Repositories).Concat(FactoryClasses))
             {
                 var decl = _classes[name].ClassDeclaration;
@@ -525,15 +520,13 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     //  FASE 1 — Call graph
     // =====================================================================================
 
-    /// <summary>
     /// [EKSTENSI] Domain model yang dipakai LANGSUNG oleh satu method: signature + isi method itu sendiri,
     /// tanpa isi method lain yang dipanggilnya. Tidak bergantung jalur panggilan, jadi disimpan per deklarasi.
-    /// </summary>
     internal sealed class MethodUsage
     {
         public HashSet<string> Entities { get; } = new(StringComparer.Ordinal);
         public HashSet<string> ValueObjects { get; } = new(StringComparer.Ordinal);
-        /// <summary>Domain service / repository / factory class LAIN yang dipanggil.</summary>
+        /// Domain service / repository / factory class LAIN yang dipanggil
         public HashSet<string> DomainClasses { get; } = new(StringComparer.Ordinal);
 
         public void UnionWith(MethodUsage other)
@@ -556,10 +549,10 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             _ctx = ctx; _opt = opt;
         }
 
-        /// <summary>[EKSTENSI] Pemakaian langsung sebuah method (null bila method itu tidak pernah ditelusuri).</summary>
+        /// Pemakaian langsung sebuah method (null bila method itu tidak pernah ditelusuri)
         public MethodUsage? OwnUsageOf(SyntaxNode decl) => _ownUsage.TryGetValue(decl, out var u) ? u : null;
 
-        /// <summary>[EKSTENSI] Unit (root call graph) milik sebuah class.</summary>
+        /// Unit (root call graph) milik sebuah class
         public IReadOnlyList<CallGraphNode> UnitsOf(string className) =>
             _unitsByClass.TryGetValue(className, out var l) ? l : Array.Empty<CallGraphNode>();
 
@@ -581,13 +574,11 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             own.ValueObjects.UnionWith(_ctx.ValueObjectNamesIn(t));
         }
 
-        /// <summary>
         /// Unit perilaku domain (root call graph):
         ///   - method publik entity, kecuali yang hanya "get" (mengembalikan field saja)
         ///   - method publik domain service dan factory class
         ///   - method publik repository
         /// Constructor entity ditelusuri terpisah: hanya untuk CreationRecord, bukan transaksi.
-        /// </summary>
         public (List<CallGraphNode> Units, List<CallGraphNode> Constructors) BuildAll()
         {
             var units = new List<CallGraphNode>();
@@ -646,7 +637,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             stack = new List<SyntaxNode>(stack) { decl };
 
             var sm = _ctx.Model(decl.SyntaxTree);
-            var own = OwnUsage(decl);   // [EKSTENSI] pemakaian langsung method ini (sebelum info anak naik)
+            var own = OwnUsage(decl);   // pemakaian langsung method ini (sebelum info anak naik)
 
             // method entity selalu menyentuh entity-nya sendiri
             if (isEntity)
@@ -662,7 +653,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 Use(own, p.Type);
             }
 
-            // [EKSTENSI] tipe kembalian ikut dihitung sebagai "diakses" (tidak memengaruhi transaksi Fase 3)
+            // tipe kembalian ikut dihitung sebagai "diakses" (tidak memengaruhi transaksi Fase 3)
             Use(own, (decl as MethodDeclarationSyntax)?.ReturnType);
 
             // perubahan state sendiri: pakai fakta & stereotype yang sudah dihitung (Stereocode)
@@ -712,7 +703,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 node.CreatedEntities.UnionWith(c.CreatedEntities);
             }
 
-            // [EKSTENSI] factory class yang membuat beberapa entity: produk → entity lain
+            // factory class yang membuat beberapa entity: produk → entity lain
             if (_opt.FactoryCreationAsOwnership && _ctx.FactoryClasses.Contains(cls.ClassName) &&
                 decl is MethodDeclarationSyntax fm && node.CreatedEntities.Count > 1)
             {
