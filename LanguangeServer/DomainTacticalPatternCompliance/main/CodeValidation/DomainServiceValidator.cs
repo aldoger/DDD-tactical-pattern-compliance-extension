@@ -60,15 +60,10 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
         private void ValidateConstraintC11(DomainService ds, DomainModelList domainModelList, ViolationList vlist)
         {
-            var domainModels = domainModelList.GetDomainModel(ds.Name);
-            if (domainModels == null || domainModels.Count() <= 1) return;
+            if (ds.ClassInfo == null) return;
 
-            // the other patterns this class is also designed as, e.g. "Entity, Repository"
-            var otherPatterns = domainModels
-                .Where(dm => !(dm is DomainService))
-                .Select(dm => dm.GetType().Name)
-                .Distinct()
-                .ToList();
+            // the other patterns this class is also designed as, e.g. "Factory (100% of public methods create objects)"
+            var otherPatterns = OtherPatternFinder.Find<DomainService>(ds.ClassInfo, domainModelList);
             if (otherPatterns.Count != 0)
             {
                 Violation violation = new Violation(
