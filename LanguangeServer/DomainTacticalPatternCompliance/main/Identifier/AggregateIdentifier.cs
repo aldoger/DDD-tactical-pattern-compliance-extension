@@ -30,39 +30,33 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     public sealed class AggregateIdentifierOptions
     {
         /// <summary>
-        /// [EKSTENSI] Factory class yang membuat beberapa entity dalam satu method dianggap bukti OWNERSHIP:
+        /// Factory class yang membuat beberapa entity dalam satu method dianggap bukti OWNERSHIP:
         /// entity yang dikembalikan → entity lain yang ikut dibuat.
         /// </summary>
         public bool FactoryCreationAsOwnership { get; init; } = true;
 
-        /// <summary>
-        /// REFERENCE juga dari parameter method entity ("field or method argument", paper 4.2.2).
-        /// </summary>
+        /// juga dari parameter method entity ("field or method argument", paper 4.2.2).
         public bool MethodParameterAsReference { get; init; } = true;
 
-        /// <summary>
-        /// [EKSTENSI] false (bawaan): node value object & enum dibuat PER PEMILIK, mis. "Money@Product" dan
+        /// false (bawaan): node value object & enum dibuat PER PEMILIK, mis. "Money@Product" dan
         /// "Money@Payment". Instance VO selalu milik satu entity, jadi tipe VO yang dipakai banyak entity
         /// tidak boleh menyatukan entity-entity itu lewat edge kuat (EMBEDDED/VALUE) di SAC.
         /// true: satu node per tipe, persis seperti graf di paper.
-        /// </summary>
         public bool ShareValueObjectNodes { get; init; } = false;
 
-        /// <summary>
-        /// [EKSTENSI] Cakupan pengisian <c>DomainService.DomainModelInvolved</c> dan
+        /// Cakupan pengisian <c>DomainService.DomainModelInvolved</c> dan
         /// <c>Repository.AccessedDomainModels</c>.
         /// false (bawaan): LANGSUNG — hanya yang disebut di method class itu sendiri (termasuk helper privat
         /// di class yang sama). Cocok untuk cek kepatuhan, mis. "domain service hanya memakai aggregate root".
         /// true: TRANSITIF — ikut isi method lain yang dipanggil (entity, service lain), sama seperti
         /// "transaksi" di Fase 3.
-        /// </summary>
         public bool TransitiveDomainModelAccess { get; init; } = false;
     }
 
-    /// <summary>
-    /// [EKSTENSI] Domain model yang diakses sebuah repository / domain service.
+
+    /// Domain model yang diakses sebuah repository / domain service.
     /// Daftar diisi di Fase 1 (call graph); <c>PrimaryType</c> repository ditentukan di Fase 2 (signature).
-    /// </summary>
+
     public sealed record DomainModelAccessInfo(
         string Owner,
         string Kind,
@@ -76,10 +70,8 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
 
     public readonly record struct IdReference(string FromEntity, string ToEntity, string Member);
 
-    /// <summary>
-    /// [EKSTENSI] Referensi BERARAH yang disimpan entity: field/properti <c>Member</c> milik <c>FromEntity</c>
+    /// Referensi BERARAH yang disimpan entity: field/properti <c>Member</c> milik <c>FromEntity</c>
     /// menyimpan objek <c>ToEntity</c> (ViaId = false) atau ID-nya (ViaId = true). Dipakai untuk C19.
-    /// </summary>
     public readonly record struct EntityReference(string FromEntity, string ToEntity, string Member, bool ViaId);
 
     public sealed class AggregateCandidate
@@ -107,11 +99,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         public double DynamicThreshold { get; init; }
         public List<IdReference> IdReferences { get; init; } = new();
         public List<AggregateCandidate> StrictAggregates { get; init; } = new();
-
-        /// <summary>[EKSTENSI] Fase 2: semua referensi berarah entity → entity (objek atau ID). Dipakai C19.</summary>
         public List<EntityReference> EntityReferences { get; init; } = new();
-
-        /// <summary>[EKSTENSI] Fase 1–2: domain model yang diakses tiap repository / domain service.</summary>
         public List<DomainModelAccessInfo> DomainModelAccess { get; init; } = new();
         public bool DomainModelAccessTransitive { get; init; }
 
@@ -229,13 +217,13 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             // Fase 1
             var builder = new CallGraphBuilder(ctx, _options);
             var (units, ctors) = builder.BuildAll();
-            // [EKSTENSI] isi DomainService.DomainModelInvolved & Repository.AccessedDomainModels dari call graph
+            // isi DomainService.DomainModelInvolved & Repository.AccessedDomainModels dari call graph
             var access = DomainModelAccessResolver.FillAccessedModels(dms, ctx, builder, _options);
 
             // Fase 2
             var graph = ClusteringGraphInitializer.Build(ctx, _options, out var idRefs, out var entityRefs);
             var initial = graph.Clone();
-            // [EKSTENSI] isi Repository.AccessedType dari signature method repository (analisis struktural)
+            // isi Repository.AccessedType dari signature method repository (analisis struktural)
             DomainModelAccessResolver.FillRepositoryType(dms, ctx, access);
 
             // Fase 3
@@ -456,19 +444,19 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         public IReadOnlyList<string> RepositoriesAccessing(string entity) =>
             _repoAccess.TryGetValue(entity, out var l) ? l : Array.Empty<string>();
 
-        /// <summary>[EKSTENSI] Entity/VO yang disebut di signature method repository, dengan jumlah method-nya.</summary>
+        /// Entity/VO yang disebut di signature method repository, dengan jumlah method-nya.
         public IReadOnlyDictionary<string, int> RepositorySignatureHits(string repo) =>
             _repoSignatureHits.TryGetValue(repo, out var h) ? h : NoHits;
 
-        /// <summary>[EKSTENSI] Domain service / repository / factory class yang mengimplementasikan interface ini.</summary>
+        /// Domain service / repository / factory class yang mengimplementasikan interface ini.
         public IReadOnlyList<string> ImplementationsOf(ISymbol iface) =>
             _implementations.TryGetValue(iface, out var l) ? l : Array.Empty<string>();
 
-        /// <summary>Nama entity yang disebut dalam sebuah tipe simbol, termasuk argumen generic dan array.</summary>
+        /// Nama entity yang disebut dalam sebuah tipe simbol, termasuk argumen generic dan array.
         public IEnumerable<string> EntityNamesIn(ITypeSymbol? t) => NamesIn(t, Entities);
         public IEnumerable<string> EntityNamesIn(TypeSyntax? t) => TypeNames(t).Where(Entities.Contains);
 
-        /// <summary>[EKSTENSI] Sama seperti <see cref="EntityNamesIn(ITypeSymbol?)"/>, untuk value object.</summary>
+        /// Sama seperti <see cref="EntityNamesIn(ITypeSymbol?)"/>, untuk value object.
         public IEnumerable<string> ValueObjectNamesIn(ITypeSymbol? t) => NamesIn(t, ValueObjects);
         public IEnumerable<string> ValueObjectNamesIn(TypeSyntax? t) => TypeNames(t).Where(ValueObjects.Contains);
 
@@ -520,7 +508,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     //  FASE 1 — Call graph
     // =====================================================================================
 
-    /// [EKSTENSI] Domain model yang dipakai LANGSUNG oleh satu method: signature + isi method itu sendiri,
+    /// Domain model yang dipakai LANGSUNG oleh satu method: signature + isi method itu sendiri,
     /// tanpa isi method lain yang dipanggilnya. Tidak bergantung jalur panggilan, jadi disimpan per deklarasi.
     internal sealed class MethodUsage
     {
@@ -619,7 +607,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             return (units, ctors);
         }
 
-        /// <summary>Method yang stereotype-nya hanya "get" (atau kosong) bukan perilaku domain.</summary>
+        /// Method yang stereotype-nya hanya "get" (atau kosong) bukan perilaku domain.
         private static bool IsPlainGetter(MethodStructureInfo m) =>
             m.Stereotype.Count > 0 && m.Stereotype.All(s => s is MethodStereotype.Get or MethodStereotype.Empty);
 
@@ -838,11 +826,9 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 .ToList();
         }
 
-        /// <summary>
         /// Fase 2: tipe utama repository. Urutan: nama cocok (OrderRepository → Order) → entity lebih dulu
         /// daripada VO → paling sering muncul di signature → nama. Kandidat diambil dari signature, ditambah
         /// hasil Fase 1 sebagai cadangan bila signature tidak menyebut entity/VO sama sekali.
-        /// </summary>
         public static void FillRepositoryType(DomainModelList dms, DomainContext ctx, List<DomainModelAccessInfo> access)
         {
             for (int i = 0; i < access.Count; i++)
@@ -867,11 +853,9 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
 
         // ---------------------------------------------------------------- bantuan
 
-        /// <summary>
         /// Langsung  : gabungan pemakaian method-method milik class itu sendiri (publik + helper privat
         ///             yang terjangkau), tanpa isi method class lain.
         /// Transitif : gabungan pemakaian semua node di call graph unit-unit class itu.
-        /// </summary>
         private static MethodUsage Collect(string owner, DomainContext ctx, CallGraphBuilder cg, bool transitive)
         {
             IEnumerable<SyntaxNode> decls = transitive
@@ -989,7 +973,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             return g;
         }
 
-        /// <summary>Field & properti instance (bukan static/const), termasuk properti terhitung.</summary>
+        /// Field & properti instance (bukan static/const), termasuk properti terhitung.
         private static IEnumerable<(string Name, TypeSyntax Type)> StateMembers(ClassDeclarationSyntax cls)
         {
             foreach (var member in cls.Members)

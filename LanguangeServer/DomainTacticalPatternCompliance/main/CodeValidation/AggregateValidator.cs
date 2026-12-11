@@ -124,8 +124,10 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private void ValidateConstraintC18(AggregateCandidate aggregate, ViolationList vlist, DomainModelList domainList)
         {
             var parts = aggregate.Parts;
+
             foreach (var part in parts)
             {
+                if(aggregate.Enums.Contains(part)) continue; // enums are not domain objects, but they are allowed as aggregate parts (They almost count as value objects)
                 var domain = domainList.GetDomainModelFirst(part);
                 if (domain is not Entity && domain is not ValueObject)
                 {
