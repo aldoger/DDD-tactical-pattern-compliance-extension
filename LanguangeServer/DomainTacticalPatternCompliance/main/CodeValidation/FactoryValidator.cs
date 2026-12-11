@@ -86,19 +86,15 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private void ValidateConstraintC16(Factory fc, DomainModelList domainList, ViolationList vlist)
         {
             if (fc.ClassInfo == null) return;
-            var domainModels = domainList.GetDomainModel(fc.ClassInfo.ClassName);
-            if (domainModels == null || domainModels.Count <= 1) return;
 
-            string factoryName = fc.IsMethod && fc.MethodInfo != null
+            bool isFactoryMethod = fc.IsMethod && fc.MethodInfo != null;
+            string factoryName = isFactoryMethod
                 ? fc.MethodInfo.MethodName
                 : fc.ClassInfo.ClassName;
 
-            // the other patterns this class is also designed as, e.g. "Entity, Repository"
-            var otherPatterns = domainModels
-                .Where(dm => !(dm is Factory))
-                .Select(dm => dm.GetType().Name)
-                .Distinct()
-                .ToList();
+            // the other patterns this class is also designed as, e.g. "Repository (2 Get/Find/Update-style methods)";
+            // for a factory method only the registered models of its class count, not the class's secondary patterns
+            var otherPatterns = OtherPatternFinder.Find<Factory>(fc.ClassInfo, domainList, useSecondaryKinds: !isFactoryMethod);
             if (otherPatterns.Count != 0)
             {
                 Violation violation = new Violation(
@@ -106,22 +102,10 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                    Constraint.CONSTRAINT_C16,
                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C16),
                    WriteViolationDetailC16(factoryName, string.Join(", ", otherPatterns)));
-                 violation.SetLocation(parser.GetFilePath(fc.ClassInfo.ClassDeclaration), fc.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
-                 vlist.AddViolation(violation);
-
-                return;
-            }
-
-            var otherKind = fc.ClassInfo.OtherKinds.Where(k => k.Kind != DomainModelKind.Factory).Select(k => k.Kind.ToString()).Distinct().ToList();
-            if(otherKind.Count > 0)
-            {
-                Violation violation = new Violation(
-                   factoryName,
-                   Constraint.CONSTRAINT_C16,
-                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C16),
-                   WriteViolationDetailC16(factoryName, string.Join(", ", otherKind)));
                 violation.SetLocation(parser.GetFilePath(fc.ClassInfo.ClassDeclaration), fc.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
                 vlist.AddViolation(violation);
+
+                return;
             }
         }
     }

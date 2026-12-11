@@ -47,7 +47,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public List<MethodStructureInfo> Methods;
         public List<ClassStereotype> Stereotype = new();
         public DomainModelKind? MainKind;
-        public List<DomainModelIdentifier.KindScore> OtherKinds = new();
+        public List<DomainModelIdentifier.KindEvidence> SecondaryKinds = new();
 
         public void AddMethod(MethodStructureInfo method)
         {
@@ -61,10 +61,10 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         {
             Stereotype.Add(stereotype);
         }
-        public void SetDomainModelKinds(DomainModelKind mainKind, IEnumerable<DomainModelIdentifier.KindScore> otherKinds)
+        public void SetDomainModelKinds(DomainModelKind mainKind, IEnumerable<DomainModelIdentifier.KindEvidence> secondaryKinds)
         {
             MainKind = mainKind;
-            OtherKinds = otherKinds.ToList();
+            SecondaryKinds = secondaryKinds.ToList();
         }
         public ClassStructureInfo(string className, string? baseClass, ClassDeclarationSyntax classDeclarationSyntax)
         {

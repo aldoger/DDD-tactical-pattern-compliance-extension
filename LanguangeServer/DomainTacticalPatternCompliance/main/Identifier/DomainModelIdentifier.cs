@@ -26,6 +26,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         public readonly record struct KindScore(DomainModelKind Kind, double Score);
 
+        /// <summary>A further pattern the class also shows, with the evidence that was found for it.</summary>
+        public readonly record struct KindEvidence(DomainModelKind Kind, double Score, IReadOnlyList<string> Evidence);
+
         public readonly record struct Decision(
             DomainModelKind? Kind,
             IReadOnlyList<KindScore> Ranked,
@@ -34,7 +37,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         public static void IdentifyDomainModels(
             ClassStructureInfo classStructureInfo,
             DomainModelList domainModelList,
-            IReadOnlyDictionary<string, DomainEventInfo>? domainEvents = null 
+            IReadOnlyDictionary<string, DomainEventInfo>? domainEvents = null
         )
         {
             var cls = ClassMemberContext.From(classStructureInfo.ClassDeclaration);
@@ -46,7 +49,9 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             if (decision.Kind is null) return;
 
-            Register(decision.Kind.Value, decision.Ranked, classStructureInfo, domainModelList, domainEvents);
+            var mainKind = decision.Kind.Value;
+            classStructureInfo.SetDomainModelKinds(mainKind, SecondaryKinds(mainKind, signals, classStructureInfo.Stereotype));
+            Register(mainKind, classStructureInfo, domainModelList, domainEvents);
         }
 
         // ------------------------------------------------------------ decision
@@ -236,14 +241,88 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return kind == expected ? 0 : NameMismatchPenalty;
         }
 
+        // ------------------------------------------------------------ secondary patterns
+        //
+        // The scores above are built to pick ONE winner, not to say whether a class also fits another
+        // pattern: the name penalty pushes every non-matching kind down, and ValueObject starts at MinScore
+        // for any class without identity. So a further pattern is reported only when the class shows that
+        // pattern's own defining evidence AND its raw score (without the name penalty) reaches MinScore.
+
+        public static IReadOnlyList<KindEvidence> SecondaryKinds(
+            DomainModelKind mainKind, DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
+        {
+            var result = new List<KindEvidence>();
+            foreach (var kind in Enum.GetValues<DomainModelKind>())
+            {
+                if (kind == mainKind) continue;
+
+                var evidence = DefiningEvidence(kind, s, st);
+                if (evidence.Count == 0) continue;
+
+                double raw = RawScore(kind, s, st);
+                if (double.IsNegativeInfinity(raw) || raw < MinScore) continue;
+
+                result.Add(new KindEvidence(kind, raw, evidence));
+            }
+            return result.OrderByDescending(x => x.Score).ToList();
+        }
+
+        private static List<string> DefiningEvidence(
+            DomainModelKind kind, DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
+        {
+            bool Has(ClassStereotype x) => st.Contains(x);
+            bool eventLike = s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent || s.HasEventName ||
+                             s.EventEvidence.HasFlag(DomainEventEvidence.EventsNamespace);
+            var e = new List<string>();
+
+            switch (kind)
+            {
+                // Identity or Entity stereotype, plus state that changes after construction (a lifecycle).
+                case DomainModelKind.Entity:
+                    if (!s.IsImmutableOrSetOnce)
+                    {
+                        if (s.HasIdentity) e.Add("identity with mutable state");
+                        else if (Has(ClassStereotype.Entity) || Has(ClassStereotype.MinimalEntity))
+                            e.Add("Entity stereotype with mutable state");
+                    }
+                    break;
+
+                // Immutable with structural equality. Events are left out: they are immutable values by nature.
+                case DomainModelKind.ValueObject:
+                    if (s.IsImmutableOrSetOnce && s.HasStructuralEquality && !eventLike)
+                        e.Add("immutable with structural equality");
+                    break;
+
+                case DomainModelKind.Repository:
+                    if (s.ImplementsRepositoryInterface) e.Add("implements a repository interface");
+                    if (s.QueryVerbMethodCount >= 2 && s.QueryVerbRatio >= 0.5)
+                        e.Add($"{s.QueryVerbMethodCount} Get/Find/Update-style methods");
+                    break;
+
+                case DomainModelKind.DomainService:
+                    if (s.IsStateless && s.DomainTypesInPublicParams >= 2)
+                        e.Add("stateless with domain-typed parameters");
+                    break;
+
+                case DomainModelKind.Factory:
+                    if (s.FactoryMethodRatio >= 0.66 && (Has(ClassStereotype.Factory) || s.NameKind == NameKind.Factory))
+                        e.Add($"{s.FactoryMethodRatio * 100:0}% of public methods create objects");
+                    break;
+
+                case DomainModelKind.DomainEvent:
+                    if (s.HasPublisher || s.HasSubscriber) e.Add("published or subscribed");
+                    if (s.IsMarkedAsEvent) e.Add("marked as event");
+                    break;
+            }
+            return e;
+        }
+
         // ------------------------------------------------------------ registration
 
-        private static void Register(DomainModelKind kind, IReadOnlyList<KindScore> ranked,
+        private static void Register(DomainModelKind kind,
                                      ClassStructureInfo info, DomainModelList list,
                                      IReadOnlyDictionary<string, DomainEventInfo>? domainEvents)
         {
-            info.SetDomainModelKinds(kind, ranked.Where(x => x.Kind != kind));
-
             switch (kind)
             {
                 case DomainModelKind.Factory:

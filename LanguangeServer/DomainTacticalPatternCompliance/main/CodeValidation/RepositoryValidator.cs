@@ -99,14 +99,9 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private void ValidateConstraintC14(Repository rp, DomainModelList domainList, ViolationList vlist)
         {
             if (rp.ClassInfo == null) return;
-            var domainModels = domainList.GetDomainModel(rp.ClassInfo.ClassName);
-            if (domainModels == null || domainModels.Count() <= 1) return;
 
-            var otherPatterns = domainModels
-                .Where(dm => !(dm is Repository))
-                .Select(dm => dm.GetType().Name)
-                .Distinct()
-                .ToList();
+            // the other patterns this class is also designed as, e.g. "Entity (Entity stereotype with mutable state)"
+            var otherPatterns = OtherPatternFinder.Find<Repository>(rp.ClassInfo, domainList);
             if (otherPatterns.Count != 0)
             {
                 Violation violation = new Violation(
@@ -114,18 +109,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                    Constraint.CONSTRAINT_C14,
                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
                    WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherPatterns)));
-                violation.SetLocation(parser.GetFilePath(rp.ClassInfo.ClassDeclaration), rp.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
-                vlist.AddViolation(violation);
-            }
-
-            var otherKind = rp.ClassInfo.OtherKinds.Where(k => k.Kind != DomainModelKind.Repository).Select(k => k.Kind.ToString()).Distinct().ToList();
-            if (otherKind.Count > 0)
-            {
-                Violation violation = new Violation(
-                   rp.ClassInfo.ClassName,
-                   Constraint.CONSTRAINT_C14,
-                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C14),
-                   WriteViolationDetailC14(rp.ClassInfo.ClassName, string.Join(", ", otherKind)));
                 violation.SetLocation(parser.GetFilePath(rp.ClassInfo.ClassDeclaration), rp.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
                 vlist.AddViolation(violation);
             }

@@ -78,18 +78,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                    WriteViolationDetailC11(ds.ClassInfo.ClassName, string.Join(", ", otherPatterns)));
                 violation.SetLocation(parser.GetFilePath(ds.ClassInfo.ClassDeclaration), ds.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
                 vlist.AddViolation(violation);
-            } 
-
-            var otherKind = ds.ClassInfo.OtherKinds.Where(k => k.Kind != DomainModelKind.DomainService).Select(k => k.Kind.ToString()).Distinct().ToList();
-            if (otherKind.Count > 0)
-            {
-                Violation violation = new Violation(
-                   ds.ClassInfo.ClassName,
-                   Constraint.CONSTRAINT_C11,
-                   ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C11),
-                   WriteViolationDetailC11(ds.ClassInfo.ClassName, string.Join(", ", otherKind)));
-                violation.SetLocation(parser.GetFilePath(ds.ClassInfo.ClassDeclaration), ds.ClassInfo.ClassDeclaration.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
-                vlist.AddViolation(violation);
             }
         }
     }
