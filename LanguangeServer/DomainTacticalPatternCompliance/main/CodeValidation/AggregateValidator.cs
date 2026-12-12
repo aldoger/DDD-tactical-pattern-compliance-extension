@@ -1,5 +1,7 @@
 ﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.Main.Identifier;
+using DomainTacticalPatternCompliance.Main.StructureInfo;
+using System;
 using System.Linq;
 
 namespace DomainTacticalPatternCompliance.main.CodeValidation
@@ -39,6 +41,12 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             ValidateConstraintC22(aggResults, vlist);
 
             ValidateConstraintC23(aggResults, vlist);
+        }
+
+        private static string VoTypeOf(string node)
+        {
+            int i = node.IndexOf('@');
+            return i < 0 ? node : node[..i];
         }
 
         private string WriteViolationDetailC17(string rootName, string actualPattern)
@@ -161,6 +169,38 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                         Constraint.CONSTRAINT_C19,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
                         WriteViolationDetailC19(part, AggregateName(aggregate), string.Join(", ", outsideHolders)));
+                    vlist.AddViolation(violation);
+                }
+            }
+
+            var allEntities = aggResult.StrictAggregates
+                .SelectMany(a => a.Entities)
+                .ToHashSet(StringComparer.Ordinal);
+
+            // pasangan (entity pemegang, tipe VO) dari setiap edge EMBEDDED
+            var voHolders = aggResult.EnhancedGraph.Edges
+                .Where(e => e.Type == EdgeType.Embedded)
+                .Select(e => allEntities.Contains(e.A)
+                    ? (Holder: e.A, Vo: VoTypeOf(e.B))
+                    : (Holder: e.B, Vo: VoTypeOf(e.A)))
+                .ToList();
+
+            foreach (var vo in aggregate.ValueObjects)
+            {
+                var outsideHolders = voHolders
+                    .Where(h => h.Vo == vo && !aggregate.Entities.Contains(h.Holder))
+                    .Select(h => h.Holder)
+                    .Distinct()
+                    .OrderBy(x => x, StringComparer.Ordinal)
+                    .ToList();
+
+                if (outsideHolders.Count > 0)
+                {
+                    Violation violation = new Violation(
+                        vo,
+                        Constraint.CONSTRAINT_C19,
+                        ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
+                        WriteViolationDetailC19(vo, AggregateName(aggregate), string.Join(", ", outsideHolders)));
                     vlist.AddViolation(violation);
                 }
             }
