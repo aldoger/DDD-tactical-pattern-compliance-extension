@@ -7,10 +7,7 @@ using Residency.Domain.Entities;
 
 namespace Residency.Domain.Repositories;
 
-// C14 test - part 1 of 2: this declaration is identified as a REPOSITORY
-// (implements a repository interface, Get/Find/Add/Update methods, no attributes of its own).
-// Part 2 (ResidenceHistoryRepository.Entity.cs) gives the same class an identity
-// and mutable state, so it is also identified as an ENTITY -> C14 violation.
+
 public partial class ResidenceHistoryRepository : IResidenceHistoryRepository
 {
     public Task<ResidenceHistoryEntry?> GetByIdAsync(Guid id, CancellationToken ct = default) =>

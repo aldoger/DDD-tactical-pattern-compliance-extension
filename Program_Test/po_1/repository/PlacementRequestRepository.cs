@@ -7,7 +7,6 @@ using Residency.Domain.Entities;
 
 namespace Residency.Domain.Repositories;
 
-// Repository (compliant): no fields or properties of its own (C13), single pattern (C14).
 public class PlacementRequestRepository : IPlacementRequestRepository
 {
     public Task<PlacementRequest?> GetByIdAsync(Guid id, CancellationToken ct = default) =>

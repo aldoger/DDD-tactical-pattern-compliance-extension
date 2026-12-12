@@ -258,6 +258,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var parts = aggregate.Parts;
                 foreach (var part in parts)
                 {
+                    if(aggregate.Enums.Contains(part)) continue; // enums doesn't need to be created by factory
                     if (aggResult.FactoriesCreating(part).Count == 0)
                     {
                         Violation violation = new Violation(

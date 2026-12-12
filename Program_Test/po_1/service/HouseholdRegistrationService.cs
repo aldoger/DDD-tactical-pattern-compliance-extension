@@ -3,10 +3,7 @@ using Residency.Domain.Entities;
 
 namespace Residency.Domain.Services;
 
-// C11 test - part 1 of 2: this declaration is identified as a DOMAIN SERVICE
-// (stateless, "Service" name, domain types in its parameters).
-// Part 2 (HouseholdRegistrationService.Entity.cs) gives the same class an identity
-// and mutable state, so it is also identified as an ENTITY -> C11 violation.
+
 public partial class HouseholdRegistrationService
 {
     public void RegisterHousehold(Human head, Residence residence)
