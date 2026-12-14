@@ -12,7 +12,20 @@ namespace DomainTacticalPatternCompliance.Util
     {
         public static bool ContainsId(string name)
         {
-            return name.Contains("Id", StringComparison.OrdinalIgnoreCase);
+            if(string.IsNullOrEmpty(name)) return false;
+            if(IsAttributeIdentifier(name)) return true;
+            if(name.Contains("Id", StringComparison.OrdinalIgnoreCase) && EndWithId(name)) return true;
+            return false;
+        }
+
+        public static bool EndWithId(string name)
+        {
+            return name.EndsWith("Id", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsAttributeIdentifier(string name)
+        {
+            return name.Equals("Id", StringComparison.OrdinalIgnoreCase);
         }
 
         public static void PrintStereotypes(IEnumerable<ClassStructureInfo> classes)
