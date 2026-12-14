@@ -5,9 +5,9 @@ namespace Library.Domain;
 // Value object: the author credited on a book. Immutable, compared by value.
 public sealed class Author : IEquatable<Author>
 {
-    public string Name { get; }
-    public DateTime BirthDate { get; }
-    public Email? Email { get; }
+    public string Name { get; set;}
+    public DateTime BirthDate { get; set; }
+    public Email? Email { get; set; }
 
     public Author(string name, DateTime birthDate, Email? email = null)
     {

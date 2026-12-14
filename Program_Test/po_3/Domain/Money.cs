@@ -5,8 +5,8 @@ namespace Library.Domain;
 // Value object: an amount of money in a single currency, used for fines.
 public sealed class Money : IEquatable<Money>
 {
-    public decimal Amount { get; }
-    public string Currency { get; }
+    public decimal Amount { get; set;}
+    public string Currency { get; set; }
 
     public Money(decimal amount, string currency)
     {

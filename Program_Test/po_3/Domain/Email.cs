@@ -5,8 +5,8 @@ namespace Library.Domain;
 // Value object: immutable, compared by value.
 public sealed class Email : IEquatable<Email>
 {
-    public string LocalPart { get; }
-    public string Domain { get; }
+    public string LocalPart { get; set;}
+    public string Domain { get; set;}
 
     public Email(string value)
     {
