@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -32,9 +33,12 @@ namespace DomainTacticalPatternCompliance
         {
             try
             {
+                // Every argument is a folder (e.g. the Domain and the Infrastructure project);
+                // without arguments the file list comes from stdin (the VS Code extension).
                 List<string> files = args.Length > 0
-                    ? FindCSharpFiles(args[0])
+                    ? FindCSharpFiles(args)
                     : ReadFilesFromStdin();
+                files = DistinctFiles(files);
                 Console.Error.WriteLine($"Analyzing {files.Count} files");
 
                 ViolationList vlist = Analyze(files);
@@ -96,6 +100,30 @@ namespace DomainTacticalPatternCompliance
             aggregateValidator.Validate(aggResult, vlist, domainModelList);
 
             return vlist;
+        }
+
+        private static List<string> FindCSharpFiles(IEnumerable<string> folders)
+        {
+            var files = new List<string>();
+            foreach (var folder in folders)
+            {
+                if (!Directory.Exists(folder))
+                    throw new DirectoryNotFoundException($"Folder not found: {folder}");
+                files.AddRange(FindCSharpFiles(folder));
+            }
+            return files;
+        }
+
+        private static List<string> DistinctFiles(IEnumerable<string> files)
+        {
+            var comparer = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            return files
+                .Where(f => !string.IsNullOrWhiteSpace(f))
+                .Select(Path.GetFullPath)
+                .Distinct(comparer)
+                .ToList();
         }
 
         private static List<string> FindCSharpFiles(string folder)

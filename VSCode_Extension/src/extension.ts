@@ -50,8 +50,8 @@ async function checkCompliance(context: vscode.ExtensionContext): Promise<void> 
         return;
     }
 
-    const dir = await selectDirectory();
-    if (!dir) {
+    const dirs = await selectDirectories();
+    if (!dirs || dirs.length === 0) {
         return;
     }
 
@@ -72,7 +72,7 @@ async function checkCompliance(context: vscode.ExtensionContext): Promise<void> 
             { location: vscode.ProgressLocation.Notification, title: 'DDD compliance', cancellable: true },
             async (progress, token) => {
                 progress.report({ message: 'Scanning for C# files…' });
-                const files = await getProgramFiles(dir);
+                const files = await getProgramFiles(dirs);
 
                 if (token.isCancellationRequested) {
                     throw new vscode.CancellationError();
@@ -88,11 +88,11 @@ async function checkCompliance(context: vscode.ExtensionContext): Promise<void> 
         );
 
         if (result.files.length === 0) {
-            vscode.window.showInformationMessage(`No C# files found in ${dir.fsPath}.`);
+            vscode.window.showInformationMessage(`No C# files found in ${dirs.map(d => d.fsPath).join(', ')}.`);
             return;
         }
 
-        violationsView.show(result.violations, dir.fsPath, result.files.length);
+        violationsView.show(result.violations, dirs.map(d => d.fsPath), result.files.length);
         await violationsView.reveal();
     } catch (error) {
         if (error instanceof vscode.CancellationError) {
@@ -112,23 +112,88 @@ async function checkCompliance(context: vscode.ExtensionContext): Promise<void> 
     }
 }
 
-export async function selectDirectory(): Promise<vscode.Uri | undefined> {
-    const folderUri = await vscode.window.showOpenDialog({
-        canSelectFiles: false,
-        canSelectFolders: true,
-        canSelectMany: false,
-        defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri,
-        openLabel: 'Select Folder',
-        title: 'Select a folder to check for DDD compliance',
-    });
+type FolderPickItem = vscode.QuickPickItem & { action: 'run' | 'add' | 'remove' | 'none'; uri?: vscode.Uri };
 
-    return folderUri?.[0];
+/**
+ * Lets the user pick one or more folders, e.g. the domain project and the infrastructure
+ * project where the repositories live. The open dialog can only multi-select folders that
+ * share a parent, so after each dialog a list is shown to add folders from elsewhere,
+ * remove one, or start the check.
+ */
+export async function selectDirectories(): Promise<vscode.Uri[] | undefined> {
+    const selected: vscode.Uri[] = [];
+    let openDialog = true;
+
+    for (;;) {
+        if (openDialog) {
+            const last = selected[selected.length - 1];
+            const picked = await vscode.window.showOpenDialog({
+                canSelectFiles: false,
+                canSelectFolders: true,
+                canSelectMany: true,
+                defaultUri: last ? vscode.Uri.joinPath(last, '..') : vscode.workspace.workspaceFolders?.[0]?.uri,
+                openLabel: selected.length === 0 ? 'Select Folder(s)' : 'Add Folder(s)',
+                title: 'Select folder(s) to check for DDD compliance',
+            });
+            for (const uri of picked ?? []) {
+                if (!selected.some(s => pathKey(s.fsPath) === pathKey(uri.fsPath))) {
+                    selected.push(uri);
+                }
+            }
+            if (selected.length === 0) {
+                return undefined;   // the first dialog was cancelled
+            }
+            openDialog = false;
+        }
+
+        const items: FolderPickItem[] = [
+            { label: `$(play) Check ${selected.length} folder(s)`, action: 'run' },
+            { label: '$(add) Add another folder…', action: 'add' },
+            { label: 'Selected folders (pick one to remove it)', kind: vscode.QuickPickItemKind.Separator, action: 'none' },
+            ...selected.map(uri => ({
+                label: `$(folder) ${path.basename(uri.fsPath)}`,
+                description: uri.fsPath,
+                action: 'remove' as const,
+                uri,
+            })),
+        ];
+        const choice = await vscode.window.showQuickPick(items, {
+            title: 'DDD compliance: folders to check',
+            placeHolder: 'Start the check, add a folder (e.g. Infrastructure), or pick a folder to remove it',
+            ignoreFocusOut: true,
+        });
+
+        if (!choice) {
+            return undefined;
+        }
+        if (choice.action === 'run') {
+            return selected;
+        }
+        if (choice.action === 'add') {
+            openDialog = true;
+        } else if (choice.action === 'remove' && choice.uri) {
+            selected.splice(selected.indexOf(choice.uri), 1);
+            openDialog = selected.length === 0;
+        }
+    }
 }
 
-export async function getProgramFiles(dir: vscode.Uri): Promise<vscode.Uri[]> {
+/**
+ * Collects the .cs files of all folders. A file is listed once even if the folders overlap
+ * (one selected folder inside another), because the analyzer would otherwise see every class twice.
+ */
+export async function getProgramFiles(dirs: vscode.Uri[]): Promise<vscode.Uri[]> {
     const programFiles: vscode.Uri[] = [];
+    const seenFiles = new Set<string>();
+    const visitedDirs = new Set<string>();
 
     async function readDirRecursive(currentDir: vscode.Uri): Promise<void> {
+        const dirKey = pathKey(currentDir.fsPath);
+        if (visitedDirs.has(dirKey)) {
+            return;
+        }
+        visitedDirs.add(dirKey);
+
         const entries = await vscode.workspace.fs.readDirectory(currentDir);
 
         for (const [name, type] of entries) {
@@ -139,13 +204,44 @@ export async function getProgramFiles(dir: vscode.Uri): Promise<vscode.Uri[]> {
                     await readDirRecursive(fileUri);
                 }
             } else if (type === vscode.FileType.File && name.endsWith('.cs')) {
-                programFiles.push(fileUri);
+                const fileKey = pathKey(fileUri.fsPath);
+                if (!seenFiles.has(fileKey)) {
+                    seenFiles.add(fileKey);
+                    programFiles.push(fileUri);
+                }
             }
         }
     }
 
-    await readDirRecursive(dir);
+    for (const dir of dirs) {
+        await readDirRecursive(dir);
+    }
     return programFiles;
+}
+
+/** Key for comparing paths; Windows and macOS file systems ignore case by default. */
+function pathKey(p: string): string {
+    const normalized = path.normalize(p);
+    return process.platform === 'win32' || process.platform === 'darwin' ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * Path shown in the table: relative to the deepest checked folder that contains the file.
+ * With more than one folder it starts with that folder's name, e.g. "Infrastructure/Repositories/OrderRepository.cs".
+ */
+function displayPath(file: string, folders: string[]): string {
+    let best: { folder: string; rel: string } | undefined;
+    for (const folder of folders) {
+        const rel = path.relative(folder, file);
+        const inside = rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+        if (inside && (!best || rel.length < best.rel.length)) {
+            best = { folder, rel };
+        }
+    }
+    if (!best) {
+        return file;
+    }
+    return folders.length > 1 ? path.join(path.basename(best.folder), best.rel) : best.rel;
 }
 
 
@@ -228,7 +324,7 @@ function firstLine(text: string): string | undefined {
 class ViolationsViewProvider implements vscode.WebviewViewProvider {
     private view?: vscode.WebviewView;
     private violations: Violation[] = [];
-    private folder = '';
+    private folders: string[] = [];
     private fileCount = 0;
 
     resolveWebviewView(view: vscode.WebviewView): void {
@@ -248,9 +344,9 @@ class ViolationsViewProvider implements vscode.WebviewViewProvider {
         view.onDidDispose(() => (this.view = undefined));
     }
 
-    show(violations: Violation[], folder: string, fileCount: number): void {
+    show(violations: Violation[], folders: string[], fileCount: number): void {
         this.violations = violations;
-        this.folder = folder;
+        this.folders = folders;
         this.fileCount = fileCount;
         this.post();
     }
@@ -288,12 +384,15 @@ class ViolationsViewProvider implements vscode.WebviewViewProvider {
         this.view.description = `${this.violations.length} violation(s)`;
         this.view.webview.postMessage({
             type: 'violations',
-            folder: this.folder,
+            folder: this.folders.length === 1
+                ? this.folders[0]
+                : `${this.folders.length} folders (${this.folders.map(f => path.basename(f)).join(', ')})`,
+            folderList: this.folders,
             fileCount: this.fileCount,
-            // the table shows paths relative to the checked folder; the full path is kept for opening
+            // the table shows paths relative to the checked folders; the full path is kept for opening
             violations: this.violations.map(v => ({
                 ...v,
-                relativeFile: v.file ? path.relative(this.folder, v.file) : null,
+                relativeFile: v.file ? displayPath(v.file, this.folders) : null,
             })),
         });
     }
@@ -415,6 +514,7 @@ function getTableHtml(webview: vscode.Webview): string {
         }
 
         const total = result.violations.length;
+        status.title = (result.folderList || []).join('\\n');   // hover shows every checked folder
         status.textContent = total === 0
             ? 'No violations found in ' + result.fileCount + ' files of ' + result.folder
             : (shown.length === total ? total : shown.length + ' of ' + total) + ' violation(s) in '
