@@ -14,7 +14,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
     public enum DomainModelKind { Factory, Repository, DomainService, Entity, ValueObject, DomainEvent }
 
     public sealed record DomainModelSignals(
-        bool HasIdentity,                   // variable member id for entity and domain events
+        bool HasIdentity,                   // variable member as the identity for entity and domain events
+        bool HasOtherIdAttribute,           // field/property/record parameter named ...Id that points to ANOTHER domain model (LoanId, CustomerId); own identity (Id, <Class>Id) excluded
         int StateMemberCount,               // instance fields / auto-properties / record parameters
         bool HasStructuralEquality,         // record, struct, IEquatable<T>, or BOTH Equals and GetHashCode overridden for value object
         DomainEventEvidence EventEvidence,  // all evidence collected project-wide by DomainEventTypeCollector
@@ -22,6 +23,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         bool HasOccurrenceTime,             // DateTime/DateTimeOffset state member (OccurredOn, Timestamp, ...)
         bool HasIdMember,                   // field/property/record parameter named Id or ending in "Id" (OrderId, CustomerId)
         bool IsImmutableOrSetOnce,          // >=1 state member; each immutable, or a private setter/field assigned only in constructors
+        bool HasStateChangingMethods,       // some state member is assigned/incremented outside constructors (behaviour that changes state)
         bool HasPublisher,                  // some class publishes this type (DomainEventTypeCollector)
         bool HasSubscriber,                 // some class subscribes to or handles this type (IHandleMessages<T> alone excluded)
         bool IsMarkedAsEvent,               // implements IDomainEvent / IEvent / INotification or derives from an event base class
@@ -33,8 +35,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         double QueryVerbRatio,              // QueryVerbMethodCount / public methods
         double FactoryMethodRatio,          // public methods returning a new instance of ANOTHER type / public methods
         int SelfReturningMethods,           // With*-style methods returning a new instance of the own type
-        NameKind NameKind,
-        DomainModelKind? ExplicitKind       // [ValueObject], [Entity], ... attribute, if any
+        NameKind NameKind
     );
 
     public static class DomainModelSignalExtractor
@@ -74,7 +75,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         {
             string ownName = type.Identifier.Text;
             var evidence = DomainEventTypeCollector.EvidenceFor(domainEvents, ownName);
-            var eventInfo = DomainEventTypeCollector.InfoFor(domainEvents, ownName);  
+            var eventInfo = DomainEventTypeCollector.InfoFor(domainEvents, ownName);
 
             var state = GetStateMembers(type).ToList();
             var publicMethods = GetPublicMethods(type).ToList();
@@ -112,13 +113,15 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             return new DomainModelSignals(
                 HasIdentity: HasIdentity(type, ownName),
+                HasOtherIdAttribute: state.Any(s => IsOtherIdName(s.Name, ownName)),
                 StateMemberCount: state.Count,
                 HasStructuralEquality: HasStructuralEquality(type),
                 EventEvidence: evidence,
                 HasEventName: DomainEventTypeCollector.HasEventName(ownName),
                 HasOccurrenceTime: state.Any(s => TemporalTypes.Contains(s.TypeName)),
-                HasIdMember: state.Any(s => s.Name == "Id" || s.Name.EndsWith("Id", StringComparison.Ordinal)),
+                HasIdMember: state.Any(s => IsIdName(s.Name)),
                 IsImmutableOrSetOnce: state.Count > 0 && state.All(s => !s.Mutable || s.SetOnce),
+                HasStateChangingMethods: state.Any(m => AssignedOutsideConstructors(type, m.Name)),
                 HasPublisher: eventInfo?.HasPublisher ?? false,
                 HasSubscriber: eventInfo?.HasSubscriber ?? false,
                 IsMarkedAsEvent: evidence.HasFlag(DomainEventEvidence.MarkerType),
@@ -130,8 +133,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 QueryVerbRatio: queryRatio,
                 FactoryMethodRatio: factoryRatio,
                 SelfReturningMethods: selfReturning,
-                NameKind: GetNameKind(ownName),
-                ExplicitKind: GetExplicitKind(type));
+                NameKind: GetNameKind(ownName));
         }
 
         // ------------------------------------------------------------ identity / equality
@@ -152,6 +154,10 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             return props || fields || recordParam;
         }
+
+        private static bool IsIdName(string n) => n == "Id" || n.EndsWith("Id", StringComparison.Ordinal);
+
+        private static bool IsOtherIdName(string n, string ownName) => IsIdName(n) && n != "Id" && n != ownName + "Id";
 
         private static bool HasStructuralEquality(TypeDeclarationSyntax type)
         {
@@ -224,9 +230,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             }
         }
 
-
-        // True if `member` (or `this.member`) of this type is assigned, incremented or decremented anywhere
-        // outside its constructors. Object initializers (`new X { Member = .. }`) target another object and are skipped.
         private static bool AssignedOutsideConstructors(TypeDeclarationSyntax type, string member)
         {
             static bool Targets(ExpressionSyntax e, string name) =>
@@ -362,34 +365,13 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return e;
         }
 
-        // ------------------------------------------------------------ names / attributes / types
+        // ------------------------------------------------------------ names / types
 
         private static NameKind GetNameKind(string name) =>
             name.EndsWith("Repository") ? NameKind.Repository :
             name.EndsWith("Factory") ? NameKind.Factory :
             name.EndsWith("Service") ? NameKind.Service :
             NameKind.None;
-
-        private static DomainModelKind? GetExplicitKind(TypeDeclarationSyntax type)
-        {
-            foreach (var attr in type.AttributeLists.SelectMany(l => l.Attributes))
-            {
-                string n = TypeName(attr.Name);
-                if (n.EndsWith("Attribute")) n = n.Substring(0, n.Length - "Attribute".Length);
-
-                switch (n)
-                {
-                    case "ValueObject": return DomainModelKind.ValueObject;
-                    case "Entity":
-                    case "AggregateRoot": return DomainModelKind.Entity;
-                    case "DomainService": return DomainModelKind.DomainService;
-                    case "Factory": return DomainModelKind.Factory;
-                    case "Repository": return DomainModelKind.Repository;
-                    case "DomainEvent": return DomainModelKind.DomainEvent;
-                }
-            }
-            return null;
-        }
 
         private static bool LooksLikeDomainType(string n) =>
             !NonDomainTypes.Contains(n) &&

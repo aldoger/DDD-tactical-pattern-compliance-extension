@@ -46,6 +46,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public bool HasFactoryMethods;
         public List<MethodStructureInfo> Methods;
         public List<ClassStereotype> Stereotype = new();
+        public DomainModelSignals DomainModelSignals;
         public DomainModelKind? MainKind;
         public List<DomainModelIdentifier.KindEvidence> SecondaryKinds = new();
 
@@ -60,6 +61,10 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public void AddStereotype(ClassStereotype stereotype)
         {
             Stereotype.Add(stereotype);
+        }
+        public void SetDomainModelSignals(DomainModelSignals signals)
+        {
+            DomainModelSignals = signals;
         }
         public void SetDomainModelKinds(DomainModelKind mainKind, IEnumerable<DomainModelIdentifier.KindEvidence> secondaryKinds)
         {

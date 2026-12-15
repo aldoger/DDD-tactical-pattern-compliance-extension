@@ -179,7 +179,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
             // pasangan (entity pemegang, tipe VO) dari setiap edge EMBEDDED
             var voHolders = aggResult.EnhancedGraph.Edges
-                .Where(e => e.Type == EdgeType.Embedded)
+                .Where(e => e.Type == EdgeType.Embedded || e.Type == EdgeType.Value)
+                .Where(e => allEntities.Contains(e.A) || allEntities.Contains(e.B))   // salah satu sisi harus entity
                 .Select(e => allEntities.Contains(e.A)
                     ? (Holder: e.A, Vo: VoTypeOf(e.B))
                     : (Holder: e.B, Vo: VoTypeOf(e.A)))

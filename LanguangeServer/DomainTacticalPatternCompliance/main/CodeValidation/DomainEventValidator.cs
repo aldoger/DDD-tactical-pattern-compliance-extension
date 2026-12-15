@@ -52,19 +52,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private void ValidateConstraintC5(DomainEvent de, ViolationList vlist)
         {
             if (de.ClassInfo == null) return;
-            var properties = parser.GetProperties(de.ClassInfo.ClassDeclaration);
-            foreach (var property in properties)
-            {
-                if (Util.Util.ContainsId(property.Identifier.Text)) return;
-            }
-            var fields = parser.GetFields(de.ClassInfo.ClassDeclaration);
-            foreach (var field in fields)
-            {
-                foreach (var f in field.Declaration.Variables)
-                {
-                    if (Util.Util.ContainsId(f.Identifier.Text)) return;
-                }
-            }
+            if(de.ClassInfo.DomainModelSignals.HasIdentity) return;
             Violation violation = new Violation(
                 de.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C5,

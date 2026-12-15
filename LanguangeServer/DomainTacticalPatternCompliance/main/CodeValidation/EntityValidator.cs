@@ -31,18 +31,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         {
             if (entity.ClassInfo == null) return;
             var properties = parser.GetProperties(entity.ClassInfo.ClassDeclaration);
-            foreach (var property in properties)
-            {
-                if (Util.Util.ContainsId(property.Identifier.Text)) return;
-            }
-            var fields = parser.GetFields(entity.ClassInfo.ClassDeclaration);
-            foreach (var field in fields)
-            {
-                foreach (var f in field.Declaration.Variables)
-                {
-                    if (Util.Util.ContainsId(f.Identifier.Text)) return;
-                }
-            }
+            if(entity.ClassInfo.DomainModelSignals.HasIdentity) return;
             Violation violation = new Violation(
                 entity.ClassInfo.ClassName,
                 Constraint.CONSTRAINT_C1,

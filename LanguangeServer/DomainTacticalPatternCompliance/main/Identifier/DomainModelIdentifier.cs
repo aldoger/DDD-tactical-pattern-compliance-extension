@@ -45,6 +45,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             ClassStereotypeIdentifier.IdentifyStereotype(classStructureInfo);
 
             var signals = DomainModelSignalExtractor.Extract(classStructureInfo.ClassDeclaration, domainEvents);
+            classStructureInfo.SetDomainModelSignals(signals);
             var decision = Decide(signals, classStructureInfo.Stereotype);
 
             if (decision.Kind is null) return;
@@ -62,9 +63,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 .Select(k => new KindScore(k, Score(k, s, stereotypes)))
                 .OrderByDescending(x => x.Score)
                 .ToList();
-
-            if (s.ExplicitKind is { } explicitKind)
-                return new Decision(explicitKind, ranked, "explicit attribute");
 
             if (IsDomainEvent(s, stereotypes))
                 return new Decision(DomainModelKind.DomainEvent, ranked, DomainEventReason(s, stereotypes));
@@ -84,16 +82,25 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         public static bool IsDataHolder(IReadOnlyCollection<ClassStereotype> st) =>
             st.Contains(ClassStereotype.DataClass) || st.Contains(ClassStereotype.DataProvider);
 
-        public static bool IsDomainEvent(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st) =>
-            IsDataHolder(st) && s.IsImmutableOrSetOnce && (s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent);
+        // Event evidence (published, subscribed or marked) + no behaviour that changes its own state.
+        // Immutability is NOT required here: a mutable event is still an event, it just violates C8.
+        // Requiring it would hide exactly the events C8 has to report.
+        // A type that looks like a value object (structural equality plus With*-style methods or no id member)
+        // and is not marked as an event is left to the scores: publisher/subscriber evidence alone is too weak.
+        public static bool IsDomainEvent(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
+        {
+            bool evidence = s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent;
+            bool valueLike = s.HasStructuralEquality && !s.IsMarkedAsEvent &&
+                             (s.SelfReturningMethods > 0 || !s.HasIdMember);
+            return evidence && !s.HasStateChangingMethods && !valueLike;
+        }
 
         private static string DomainEventReason(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
         {
-            var found = new List<string>
-            {
-                st.Contains(ClassStereotype.DataClass) ? "DataClass" : "DataProvider",
-                "immutable/set-once"
-            };
+            var found = new List<string> { "no state-changing methods" };
+            if (st.Contains(ClassStereotype.DataClass)) found.Add("DataClass");
+            else if (st.Contains(ClassStereotype.DataProvider)) found.Add("DataProvider");
+            found.Add(s.IsImmutableOrSetOnce ? "immutable/set-once" : "MUTABLE (C8)");
             if (s.HasPublisher) found.Add("publisher");
             if (s.HasSubscriber) found.Add("subscriber");
             if (s.IsMarkedAsEvent) found.Add("marked as event");
@@ -127,10 +134,15 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
                         double score = 0;
                         if (s.HasIdentity) score += 3;
-                        if (!s.IsImmutableOrSetOnce) score += 3;
+                        // Id to another domain model (LoanId, CustomerId) + state that changes after construction:
+                        // an entity inside an aggregate, even without its own identity (C1 candidate).
+                        if (s.HasOtherIdAttribute) score += 3;
+                        if (!s.IsImmutableOrSetOnce && !s.HasStructuralEquality) score += 3;
                         if (entityStereotype) score += 3;
                         if (entityStereotype && !s.HasIdentity)
                             score += s.HasStructuralEquality ? -3 : 1;
+                        if (!s.HasIdentity && !s.HasOtherIdAttribute && !s.HasStateChangingMethods)
+                            score = Math.Min(score, MinScore - 1);
                         return score;
                     }
 
@@ -139,12 +151,10 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 case DomainModelKind.ValueObject:
                     {
                         double score = MinScore;
-                        if (s.HasIdentity)
-                        {
+                        if (s.HasIdentity) score -= 1;
+                        // Mutable state without structural equality does not look like a value object.
+                        else if (!s.IsImmutableOrSetOnce && !s.HasStructuralEquality)
                             score -= 1;
-                            if (s.HasStructuralEquality) score += 3;
-                            if (s.SelfReturningMethods > 1) score += 3;
-                        }
                         // Events are immutable data too; keep event-like types from being taken as value objects.
                         bool eventLike = s.HasEventName || s.EventEvidence.HasFlag(DomainEventEvidence.EventsNamespace) ||
                                          s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent;
@@ -152,8 +162,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                             score -= 3;
                         return score + (Has(ClassStereotype.DataProvider) || Has(ClassStereotype.DataClass) ? 3 : 0)
                              + (s.HasStructuralEquality ? 3 : 0)
-                             + (s.IsImmutableOrSetOnce ? 2 : 0)
-                             + (s.SelfReturningMethods > 0 ? 1 : 0);
+                             + (s.IsImmutableOrSetOnce ? 3 : 0)
+                             + (s.SelfReturningMethods > 0 ? 3 : 0);
                     }
 
                 // Repository: Get/Find/Update method names are the main behavioural clue.
@@ -284,6 +294,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                         if (s.HasIdentity) e.Add("identity with mutable state");
                         else if (Has(ClassStereotype.Entity) || Has(ClassStereotype.MinimalEntity))
                             e.Add("Entity stereotype with mutable state");
+                        else if (s.HasOtherIdAttribute && !s.HasStructuralEquality)
+                            e.Add("id to another domain model with mutable state");
                     }
                     break;
 

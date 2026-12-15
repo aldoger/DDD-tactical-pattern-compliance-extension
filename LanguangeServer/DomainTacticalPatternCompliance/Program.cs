@@ -77,7 +77,7 @@ namespace DomainTacticalPatternCompliance
 
             foreach (var c in classStructureInfoList.Classes)
             {
-                DomainModelIdentifier.IdentifyDomainModels(c, domainModelList, domainEvents: domainEvents);
+                DomainModelIdentifier.IdentifyDomainModels(c, domainModelList, domainEvents);
             }
 
             var aggregateIdentifier = new AggregateIdentifier(parser.Compilation);
