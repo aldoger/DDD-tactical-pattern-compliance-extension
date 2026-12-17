@@ -1,7 +1,6 @@
 using DomainTacticalPatternCompliance.main.StructureInfo;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 
 namespace DomainTacticalPatternCompliance.main.Identifier

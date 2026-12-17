@@ -24,10 +24,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         /// (Objek entity part selalu dilaporkan.) Matikan bila ID part di event dianggap wajar.
         public bool CheckDomainEventPartIds { get; init; } = true;
 
-        /// C19 domain event: laporkan juga field/properti event bertipe value object part.
-        /// Matikan bila VO (nilai immutable) di event dianggap wajar.
-        public bool CheckDomainEventValueObjects { get; init; } = true;
-
         /// Satu parameter method domain service / repository yang menyebut sebuah domain model.
         /// Target = nama entity / value object; ViaId = true bila yang dipegang adalah ID entity.
         /// File / Line = lokasi nama method (Line dimulai dari 1); null bila tidak diketahui.
@@ -116,11 +112,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private string WriteViolationDetailC19DomainEventEntity(string holder, string member, bool viaId, string partName, string rootName)
         {
             return $"Domain event {holder} holds aggregate part {partName} of aggregate {rootName} {(viaId ? "by its ID" : "as an object")} in {holder}.{member}; a domain event should refer to the aggregate through its aggregate root {rootName}";
-        }
-
-        private string WriteViolationDetailC19DomainEventValueObject(string holder, string member, string voName, string rootName)
-        {
-            return $"Domain event {holder} holds value object {voName}, an aggregate part of aggregate {rootName}, in {holder}.{member}; a domain event should refer to the aggregate through its aggregate root {rootName}";
         }
 
         private string WriteViolationDetailC20(string aggregateName, int rootCount, string roots)
@@ -298,9 +289,9 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                     parameterRefs.Where(r => r.Target == vo && !r.ViaId), vlist);
             }
 
-            // ---- (d) part dipegang lewat FIELD / PROPERTI domain event ----
-            //   entity part : objek selalu dilaporkan; ID bila CheckDomainEventPartIds
-            //   VO part     : objek, bila CheckDomainEventValueObjects
+            // ---- (d) ENTITY part dipegang lewat FIELD / PROPERTI domain event ----
+            //   objek entity part selalu dilaporkan; ID entity part bila CheckDomainEventPartIds.
+            //   Value object part TIDAK dicek: VO adalah nilai immutable, wajar dibawa event.
             foreach (var m in eventMembers)
             {
                 var typeNames = DomainContext.TypeNames(m.Type).Distinct(StringComparer.Ordinal).ToList();
@@ -315,14 +306,6 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                         AddC19(vlist, m.Event,
                             WriteViolationDetailC19DomainEventEntity(m.Event, m.Name, asId, part, aggregateName),
                             file, line);
-                }
-
-                if (!CheckDomainEventValueObjects) continue;
-                foreach (var vo in aggregate.ValueObjects.Where(typeNames.Contains))
-                {
-                    AddC19(vlist, m.Event,
-                        WriteViolationDetailC19DomainEventValueObject(m.Event, m.Name, vo, aggregateName),
-                        file, line);
                 }
             }
         }

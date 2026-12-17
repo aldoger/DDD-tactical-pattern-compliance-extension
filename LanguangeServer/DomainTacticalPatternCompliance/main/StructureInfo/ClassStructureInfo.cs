@@ -1,10 +1,7 @@
 ﻿using DomainTacticalPatternCompliance.main.Identifier;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace DomainTacticalPatternCompliance.main.StructureInfo
 {
@@ -39,7 +36,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
     {
         public string ClassName;
         public ClassDeclarationSyntax ClassDeclaration;
-        public string? BaseClassName;
         public int TotalAccesor;
         public int TotalMutator;
         public int TotalCollaborator;
@@ -54,10 +50,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         {
             Methods.Add(method);
         }
-        public void SetBaseClassName(string baseClassName)
-        {
-            BaseClassName = baseClassName;
-        }
         public void AddStereotype(ClassStereotype stereotype)
         {
             Stereotype.Add(stereotype);
@@ -71,11 +63,10 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
             MainKind = mainKind;
             SecondaryKinds = secondaryKinds.ToList();
         }
-        public ClassStructureInfo(string className, string? baseClass, ClassDeclarationSyntax classDeclarationSyntax)
+        public ClassStructureInfo(string className, ClassDeclarationSyntax classDeclarationSyntax)
         {
             ClassName = className;
             ClassDeclaration = classDeclarationSyntax;
-            BaseClassName = baseClass;
             Methods = new List<MethodStructureInfo>();
         }
     }

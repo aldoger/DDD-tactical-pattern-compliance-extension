@@ -150,12 +150,6 @@ global using global::System.Threading.Tasks;
             return classDeclaration.DescendantNodes().OfType<FieldDeclarationSyntax>();
         }
 
-        public string? GetBaseClassNameType(ClassDeclarationSyntax classDeclaration)
-        {
-            var baseType = classDeclaration.BaseList?.Types.FirstOrDefault();
-            return baseType?.Type.ToString();
-        }
-
         public bool HasConstructor(ClassDeclarationSyntax classDeclaration)
         {
             return classDeclaration.DescendantNodes().OfType<ConstructorDeclarationSyntax>().Any();

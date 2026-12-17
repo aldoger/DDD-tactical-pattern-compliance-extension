@@ -1,6 +1,4 @@
-﻿using DomainTacticalPatternCompliance.main.Identifier;
-using System;
-using DomainTacticalPatternCompliance.main.StructureInfo;
+﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.parser;
 
 namespace DomainTacticalPatternCompliance.main.CodeValidation

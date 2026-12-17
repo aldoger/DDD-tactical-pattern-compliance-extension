@@ -1,7 +1,6 @@
 ﻿using DomainTacticalPatternCompliance.main.StructureInfo;
 using DomainTacticalPatternCompliance.main.CodeValidation;
 using DomainTacticalPatternCompliance.main.Identifier;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -64,8 +63,7 @@ namespace DomainTacticalPatternCompliance
             ClassStructureInfoList classStructureInfoList = new ClassStructureInfoList();
             foreach (var classDeclaration in classes)
             {
-                var baseClassName = parser.GetBaseClassNameType(classDeclaration);
-                var classInfo = new ClassStructureInfo(classDeclaration.Identifier.Text, baseClassName, classDeclaration);
+                var classInfo = new ClassStructureInfo(classDeclaration.Identifier.Text, classDeclaration);
 
                 foreach (var method in parser.GetMethods(classDeclaration))
                 {
