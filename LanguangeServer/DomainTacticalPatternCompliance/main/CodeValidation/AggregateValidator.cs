@@ -2,12 +2,26 @@
 using DomainTacticalPatternCompliance.Main.Identifier;
 using DomainTacticalPatternCompliance.Main.StructureInfo;
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace DomainTacticalPatternCompliance.main.CodeValidation
 {
     public class AggregateValidator
     {
+        // Nama ID sebuah entity: OrderLineId, OrderLineIds, orderLineId, _orderLineId → "OrderLine".
+        // Pola yang sama dengan ClusteringGraphInitializer (referensi ID pada field entity).
+        private static readonly Regex IdPattern = new("^(.+?)Ids?$", RegexOptions.Compiled);
+
+        private const string DomainServiceKind = "domain service";
+        private const string RepositoryKind = "repository";
+
+        /// Satu parameter method domain service / repository yang menyebut sebuah domain model.
+        /// Target = nama entity / value object; ViaId = true bila yang dipegang adalah ID entity.
+        private readonly record struct ParameterReference(
+            string HolderKind, string Holder, string Method, string Parameter, string Target, bool ViaId);
+
         public AggregateValidator()
         { }
 
@@ -23,9 +37,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 ValidateConstraintC18(aggregate, vlist, domainList);
             }
 
+            // parameter method domain service & repository cukup dikumpulkan sekali untuk semua aggregate
+            var parameterRefs = ServiceAndRepositoryParameterReferences(domainList);
             foreach (var aggregate in aggResults.StrictAggregates)
             {
-                ValidateConstraintC19(aggregate, aggResults, vlist);
+                ValidateConstraintC19(aggregate, aggResults, parameterRefs, vlist);
             }
 
             foreach (var aggregate in aggResults.StrictAggregates)
@@ -62,6 +78,11 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         private string WriteViolationDetailC19(string partName, string rootName, string outsideHolders)
         {
             return $"Aggregate part {partName} of aggregate {rootName} is held by {outsideHolders} from outside the aggregate, which violates the aggregate boundary constraint";
+        }
+
+        private string WriteViolationDetailC19Parameter(string partName, string rootName, string holderKind, string holders)
+        {
+            return $"Aggregate part {partName} of aggregate {rootName} is held through the method parameters of {holderKind} {holders} from outside the aggregate, which violates the aggregate boundary constraint";
         }
 
         private string WriteViolationDetailC20(string aggregateName, int rootCount, string roots)
@@ -135,7 +156,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
             foreach (var part in parts)
             {
-                if(aggregate.Enums.Contains(part)) continue; // enums are not domain objects, but they are allowed as aggregate parts (They almost count as value objects)
+                if (aggregate.Enums.Contains(part)) continue; // enums are not domain objects, but they are allowed as aggregate parts (They almost count as value objects)
                 var domain = domainList.GetDomainModelFirst(part);
                 if (domain is not Entity && domain is not ValueObject)
                 {
@@ -149,13 +170,15 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             }
         }
 
-        private void ValidateConstraintC19(AggregateCandidate aggregate, AggregateIdentificationResult aggResult, ViolationList vlist)
+        private void ValidateConstraintC19(AggregateCandidate aggregate, AggregateIdentificationResult aggResult,
+                                           List<ParameterReference> parameterRefs, ViolationList vlist)
         {
-            var entityParts = aggregate.Entities.Where(e => e != aggregate.Root);
+            var aggregateName = AggregateName(aggregate);
+            var entityParts = aggregate.Entities.Where(e => e != aggregate.Root).ToList();
 
+            // ---- (a) entity part dipegang entity di aggregate LAIN (sebagai objek atau ID) ----
             foreach (var part in entityParts)
             {
-                // entities in OTHER aggregates that hold this part (as an object or as an ID)
                 var outsideHolders = aggResult.EntityReferences
                     .Where(r => r.ToEntity == part && !aggregate.Entities.Contains(r.FromEntity))
                     .Select(r => r.FromEntity)
@@ -168,16 +191,17 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                         part,
                         Constraint.CONSTRAINT_C19,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
-                        WriteViolationDetailC19(part, AggregateName(aggregate), string.Join(", ", outsideHolders)));
+                        WriteViolationDetailC19(part, aggregateName, string.Join(", ", outsideHolders)));
                     vlist.AddViolation(violation);
                 }
             }
 
+            // ---- (b) value object part dipegang entity di aggregate LAIN ----
             var allEntities = aggResult.StrictAggregates
                 .SelectMany(a => a.Entities)
                 .ToHashSet(StringComparer.Ordinal);
 
-            // pasangan (entity pemegang, tipe VO) dari setiap edge EMBEDDED
+            // pasangan (entity pemegang, tipe VO) dari setiap edge EMBEDDED / VALUE
             var voHolders = aggResult.EnhancedGraph.Edges
                 .Where(e => e.Type == EdgeType.Embedded || e.Type == EdgeType.Value)
                 .Where(e => allEntities.Contains(e.A) || allEntities.Contains(e.B))   // salah satu sisi harus entity
@@ -201,10 +225,111 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                         vo,
                         Constraint.CONSTRAINT_C19,
                         ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
-                        WriteViolationDetailC19(vo, AggregateName(aggregate), string.Join(", ", outsideHolders)));
+                        WriteViolationDetailC19(vo, aggregateName, string.Join(", ", outsideHolders)));
                     vlist.AddViolation(violation);
                 }
             }
+
+            // ---- (c) part dipegang lewat PARAMETER method domain service / repository ----
+            // Domain service & repository tidak pernah menjadi anggota aggregate, jadi setiap
+            // parameter yang menyebut sebuah part berarti part itu dipegang dari luar aggregate.
+            //   entity part : sebagai objek (OrderLine, List<OrderLine>, ...) ATAU sebagai ID
+            //                 (tipe OrderLineId / nama parameter orderLineId)
+            //   VO part     : hanya sebagai objek (Address, IEnumerable<Address>, ...)
+            foreach (var part in entityParts)
+            {
+                ReportParameterHolders(part, aggregateName,
+                    parameterRefs.Where(r => r.Target == part), vlist);
+            }
+
+            foreach (var vo in aggregate.ValueObjects)
+            {
+                ReportParameterHolders(vo, aggregateName,
+                    parameterRefs.Where(r => r.Target == vo && !r.ViaId), vlist);
+            }
+        }
+
+        /// Satu pelanggaran per (part, jenis pemegang): satu untuk domain service, satu untuk repository.
+        private void ReportParameterHolders(string part, string aggregateName,
+                                            IEnumerable<ParameterReference> refs, ViolationList vlist)
+        {
+            foreach (var group in refs.GroupBy(r => r.HolderKind).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var holders = group
+                    .Select(r => $"{r.Holder}.{r.Method}({r.Parameter}) [{(r.ViaId ? "ID" : "object")}]")
+                    .Distinct()
+                    .OrderBy(x => x, StringComparer.Ordinal)
+                    .ToList();
+
+                Violation violation = new Violation(
+                    part,
+                    Constraint.CONSTRAINT_C19,
+                    ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
+                    WriteViolationDetailC19Parameter(part, aggregateName, group.Key, string.Join(", ", holders)));
+                vlist.AddViolation(violation);
+            }
+        }
+
+        /// Semua referensi ke domain model yang muncul di parameter method publik domain service
+        /// dan repository. Setiap parameter dapat menghasilkan:
+        ///   - referensi OBJEK untuk setiap nama tipe di dalam tipe parameter
+        ///     (termasuk argumen generic, array, nullable: Task&lt;List&lt;OrderLine?&gt;&gt; → OrderLine)
+        ///   - referensi ID bila nama tipe berbentuk &lt;Entity&gt;Id(s)  (strongly-typed ID: OrderLineId)
+        ///   - referensi ID bila nama parameter berbentuk &lt;entity&gt;Id(s) (Guid orderLineId)
+        /// Pencocokan dengan entity / VO dilakukan oleh pemanggil (lewat Target).
+        private static List<ParameterReference> ServiceAndRepositoryParameterReferences(DomainModelList domainList)
+        {
+            var result = new List<ParameterReference>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);   // nama ganda di DomainModelList
+
+            foreach (var dm in domainList.DomainModels)
+            {
+                string kind;
+                ClassStructureInfo? cls;
+                if (dm is DomainService s) { kind = DomainServiceKind; cls = s.ClassInfo; }
+                else if (dm is Repository r) { kind = RepositoryKind; cls = r.ClassInfo; }
+                else continue;
+
+                if (cls == null || !seen.Add($"{kind}:{dm.Name}")) continue;
+
+                foreach (var m in cls.Methods)
+                {
+                    var decl = m.MethodDeclaration;
+
+                    // hanya method yang terlihat dari luar (publik atau implementasi interface eksplisit);
+                    // helper privat repository memang boleh menyentuh part saat memetakan aggregate
+                    if (!DomainContext.IsPublic(decl) && decl.ExplicitInterfaceSpecifier == null) continue;
+
+                    foreach (var p in decl.ParameterList.Parameters)
+                    {
+                        var paramName = p.Identifier.Text;
+
+                        foreach (var typeName in DomainContext.TypeNames(p.Type).Distinct(StringComparer.Ordinal))
+                        {
+                            result.Add(new ParameterReference(kind, dm.Name, m.MethodName, paramName, typeName, ViaId: false));
+
+                            if (EntityNameOfId(typeName) is { } idTargetFromType)
+                                result.Add(new ParameterReference(kind, dm.Name, m.MethodName, paramName, idTargetFromType, ViaId: true));
+                        }
+
+                        if (EntityNameOfId(paramName) is { } idTargetFromName)
+                            result.Add(new ParameterReference(kind, dm.Name, m.MethodName, paramName, idTargetFromName, ViaId: true));
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// "OrderLineId" / "orderLineIds" / "_orderLineId" → "OrderLine"; selain itu null.
+        /// "id", "Ids", "Guid" tidak cocok (butuh minimal satu huruf sebelum "Id", dan "Id" peka huruf besar).
+        private static string? EntityNameOfId(string name)
+        {
+            var n = name.TrimStart('_');
+            if (n.Length == 0) return null;
+            n = char.ToUpperInvariant(n[0]) + n[1..];
+            var m = IdPattern.Match(n);
+            return m.Success ? m.Groups[1].Value : null;
         }
 
         private void ValidateConstraintC20(AggregateCandidate aggregate, ViolationList vlist)
@@ -259,7 +384,7 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 var parts = aggregate.Parts;
                 foreach (var part in parts)
                 {
-                    if(aggregate.Enums.Contains(part)) continue; // enums doesn't need to be created by factory
+                    if (aggregate.Enums.Contains(part)) continue; // enums doesn't need to be created by factory
                     if (aggResult.FactoriesCreating(part).Count == 0)
                     {
                         Violation violation = new Violation(

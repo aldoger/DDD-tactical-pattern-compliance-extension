@@ -133,10 +133,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         {
             ClassInfo = classInfo;
         }
-        public void SetAccessedType(string accessedType)
-        {
-            AccessedType = accessedType;
-        }
         public void AddAccessedDomainModel(DomainModelStruct domainModel)
         {
             if (!AccessedDomainModels.Contains(domainModel))
