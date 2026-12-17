@@ -80,9 +80,20 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Aggregate part {partName} of aggregate {rootName} is held by {outsideHolders} from outside the aggregate, which violates the aggregate boundary constraint";
         }
 
+        private string WriteViolationDetailC19RepositoryParameter(string partName, string rootName, string holders)
+        {
+            return $"Aggregate part {partName} of aggregate {rootName} is held through the method parameters of repository {holders}; a repository should access the aggregate only through its aggregate root {rootName}";
+        }
+
         private string WriteViolationDetailC19Parameter(string partName, string rootName, string holderKind, string holders)
         {
             return $"Aggregate part {partName} of aggregate {rootName} is held through the method parameters of {holderKind} {holders} from outside the aggregate, which violates the aggregate boundary constraint";
+        }
+
+
+        private string WriteViolationDetailC19DomainServiceParameter(string partName, string rootName, string holders)
+        {
+            return $"Aggregate part {partName} of aggregate {rootName} is held through the method parameters of domain service {holders}; a domain service should work with the aggregate root {rootName} and let it handle its parts";
         }
 
         private string WriteViolationDetailC20(string aggregateName, int rootCount, string roots)
@@ -250,23 +261,29 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         }
 
         /// Satu pelanggaran per (part, jenis pemegang): satu untuk domain service, satu untuk repository.
+        /// Satu pelanggaran per (part, jenis pemegang): satu untuk domain service, satu untuk repository.
         private void ReportParameterHolders(string part, string aggregateName,
                                             IEnumerable<ParameterReference> refs, ViolationList vlist)
         {
             foreach (var group in refs.GroupBy(r => r.HolderKind).OrderBy(g => g.Key, StringComparer.Ordinal))
             {
-                var holders = group
+                var holders = string.Join(", ", group
                     .Select(r => $"{r.Holder}.{r.Method}({r.Parameter}) [{(r.ViaId ? "ID" : "object")}]")
                     .Distinct()
-                    .OrderBy(x => x, StringComparer.Ordinal)
-                    .ToList();
+                    .OrderBy(x => x, StringComparer.Ordinal));
 
-                Violation violation = new Violation(
+                string detail = group.Key switch
+                {
+                    RepositoryKind => WriteViolationDetailC19RepositoryParameter(part, aggregateName, holders),
+                    DomainServiceKind => WriteViolationDetailC19DomainServiceParameter(part, aggregateName, holders),
+                    _ => WriteViolationDetailC19Parameter(part, aggregateName, group.Key, holders)
+                };
+
+                vlist.AddViolation(new Violation(
                     part,
                     Constraint.CONSTRAINT_C19,
                     ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C19),
-                    WriteViolationDetailC19Parameter(part, aggregateName, group.Key, string.Join(", ", holders)));
-                vlist.AddViolation(violation);
+                    detail));
             }
         }
 
