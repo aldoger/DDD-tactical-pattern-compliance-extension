@@ -41,7 +41,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         {
             if (string.IsNullOrWhiteSpace(type)) return default;
             string t = type.Trim();
-            if (t == "var" || t == "dynamic" || t[0] == '(') return default;   
+            if (t == "var" || t == "dynamic" || t[0] == '(') return default;
 
             string b = BaseName(t);
             if (b.Length == 0 || _primitives.Contains(b)) return default;
@@ -136,6 +136,14 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
 
         public List<string> ModifiedDataMembers { get; } = new();
         public List<string> CalledClassMethods { get; } = new();
+
+        /// <summary>Tipe (nama dasar) setiap objek yang dibuat dengan new X(...) / new(...) di method ini,
+        /// distinct, termasuk di dalam lambda. Objek di dalam throw (exception) tidak dihitung.</summary>
+        public List<string> CreatedTypes { get; } = new();
+
+        /// <summary>Tipe objek baru yang DIKEMBALIKAN method: return new X(...); atau
+        /// var x = new X(...); ... return x;  → produk factory.</summary>
+        public List<string> ReturnedCreatedTypes { get; } = new();
     }
 
     public static class MethodFactsExtractor
@@ -143,6 +151,22 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public static MethodFacts Extract(MethodDeclarationSyntax method, ClassMemberContext cls,
                                           MethodAnalysisOptions? options = null)
             => new Analyzer(method, cls, options ?? new MethodAnalysisOptions()).Run();
+
+        /// <summary>True bila node berada di dalam throw new X(...) / ?? throw new X(...).</summary>
+        public static bool IsInsideThrow(SyntaxNode n)
+            => n.AncestorsAndSelf()
+                .TakeWhile(a => a is not StatementSyntax || a is ThrowStatementSyntax)
+                .Any(a => a is ThrowStatementSyntax or ThrowExpressionSyntax);
+
+        /// <summary>Nama dasar produk dari tipe kembalian: Task&lt;Order&gt; / ValueTask&lt;Order?&gt; → Order, List&lt;Order&gt; → List.</summary>
+        public static string ProductName(string returnType)
+        {
+            string t = returnType.Trim();
+            int lt = t.IndexOf('<');
+            if (lt > 0 && t.EndsWith(">") && TypeClassifier.BaseName(t.Substring(0, lt)) is "Task" or "ValueTask")
+                t = t.Substring(lt + 1, t.Length - lt - 2);
+            return TypeClassifier.BaseName(t);
+        }
 
         private enum Kind { None, Local, Parameter, DataMember, Other }
 
@@ -158,7 +182,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
             private readonly Dictionary<string, ParamInfo> _params = new();
             private readonly Dictionary<string, string> _locals = new();
             private readonly HashSet<string> _localFunctions = new();
-            private readonly HashSet<string> _createdWithNew = new();
+            private readonly Dictionary<string, string> _createdWithNew = new();   // variabel → tipe objek yang di-new ("" = tidak diketahui)
             private readonly HashSet<string> _modifiedMembers = new();
             private List<SyntaxNode> _nodes = new();
 
@@ -169,22 +193,22 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
 
             public MethodFacts Run()
             {
-                ReadHeader();            
-                ReadParameters();        
+                ReadHeader();
+                ReadParameters();
 
                 SyntaxNode? body = (SyntaxNode?)_method.Body ?? _method.ExpressionBody;
                 if (body is null) return _f;   // abstract / extern / interface -> 0 statements -> "empty"
 
                 _nodes = body.DescendantNodes().ToList();
 
-                CountStatements();       
-                CollectLocals();         
-                ClassifyTypes();         
-                CollectNewAssigned();    
-                CollectReturns();        
-                CollectCalls();          
-                CollectUsage();          
-                CollectModifications();  
+                CountStatements();
+                CollectLocals();
+                ClassifyTypes();
+                CollectNewAssigned();
+                CollectReturns();
+                CollectCalls();
+                CollectUsage();
+                CollectModifications();
                 return _f;
             }
 
@@ -198,6 +222,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
                 TypeSyntax rt = _method.ReturnType;
                 if (rt is RefTypeSyntax r) rt = r.Type;
                 _f.ReturnType = rt.ToString().Trim();
+                _f.IsStatic = _method.Modifiers.Any(SyntaxKind.StaticKeyword);
                 _f.IsVoidPointer = _f.ReturnType.Replace(" ", "").Contains("void*");
             }
 
@@ -284,19 +309,72 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
                 {
                     if (n is VariableDeclaratorSyntax v && IsCreation(v.Initializer?.Value))
                     {
-                        _createdWithNew.Add(v.Identifier.ValueText);
+                        _createdWithNew[v.Identifier.ValueText] = CreatedTypeName(v.Initializer!.Value);
                     }
                     else if (n is AssignmentExpressionSyntax a && a.IsKind(SyntaxKind.SimpleAssignmentExpression) && IsCreation(a.Right))
                     {
                         var (kind, name, _) = Resolve(Flatten(a.Left));
                         if (kind is Kind.Local or Kind.Parameter or Kind.DataMember)
-                            _createdWithNew.Add(name);
+                            _createdWithNew[name] = CreatedTypeName(a.Right);
                     }
                 }
             }
 
             private static bool IsCreation(ExpressionSyntax? e)
                 => Unwrap(e) is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax;
+
+            /// <summary>Nama dasar tipe objek yang dibuat; new() dicari dari konteksnya. "" bila tidak diketahui.</summary>
+            private string CreatedTypeName(ExpressionSyntax? creation)
+            {
+                switch (Unwrap(creation))
+                {
+                    case ObjectCreationExpressionSyntax oc: return TypeClassifier.BaseName(oc.Type.ToString());
+                    case ImplicitObjectCreationExpressionSyntax ic: return ImplicitTargetType(ic);
+                    default: return "";
+                }
+            }
+
+            /// <summary>Tipe target new(...) dari sintaks saja: Foo x = new(); return new(); x = new();</summary>
+            private string ImplicitTargetType(ExpressionSyntax creation)
+            {
+                SyntaxNode node = creation;
+                while (node.Parent is ParenthesizedExpressionSyntax or RefExpressionSyntax ||
+                       (node.Parent is PostfixUnaryExpressionSyntax pu && pu.IsKind(SyntaxKind.SuppressNullableWarningExpression)))
+                    node = node.Parent;
+
+                static string Known(string? t) => string.IsNullOrWhiteSpace(t) || t == "var" ? "" : TypeClassifier.BaseName(t);
+
+                switch (node.Parent)
+                {
+                    case EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax vd } }:
+                        return vd.Type.IsVar ? "" : Known(vd.Type.ToString());
+
+                    case ReturnStatementSyntax r when BelongsToMethod(r):
+                        return ProductName(_f.ReturnType);
+
+                    case ArrowExpressionClauseSyntax arrow when ReferenceEquals(arrow, _method.ExpressionBody):
+                        return ProductName(_f.ReturnType);
+
+                    case AssignmentExpressionSyntax a when ReferenceEquals(a.Right, node):
+                        var (kind, name, hasMember) = Resolve(Flatten(a.Left));
+                        if (hasMember) return "";
+                        return kind switch
+                        {
+                            Kind.Local => Known(_locals[name]),
+                            Kind.Parameter => Known(_params[name].Type),
+                            Kind.DataMember => Known(_cls.DataMembers[name]),
+                            _ => ""
+                        };
+
+                    default:
+                        return "";
+                }
+            }
+
+            private static void AddUnique(List<string> list, string? value)
+            {
+                if (!string.IsNullOrEmpty(value) && !list.Contains(value)) list.Add(value);
+            }
 
             // ---------------- returns ----------------
 
@@ -329,6 +407,9 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
                               or ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax)
                         _f.NewReturned = true;
 
+                    if (expr is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax)
+                        AddUnique(_f.ReturnedCreatedTypes, CreatedTypeName(expr));   // return new X(...);
+
                     // `return this;` is neither a simple nor a complex return
                     if (expr is ThisExpressionSyntax) continue;
 
@@ -337,8 +418,12 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
                     {
                         var (kind, name, _) = Resolve(segs);
 
-                        if ((kind is Kind.Local or Kind.Parameter or Kind.DataMember) && _createdWithNew.Contains(name))
+                        if ((kind is Kind.Local or Kind.Parameter or Kind.DataMember) &&
+                            _createdWithNew.TryGetValue(name, out var createdType))
+                        {
                             _f.VariableCreatedAndReturnedWithNew = true;
+                            AddUnique(_f.ReturnedCreatedTypes, createdType);            // var x = new X(); return x;
+                        }
 
                         if (kind == Kind.DataMember)   // return dm; / return this.dm; / return Foo.dm;
                         {
@@ -415,10 +500,12 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
                     else if (n is ObjectCreationExpressionSyntax oc)
                     {
                         if (!IsIgnored(oc.Type.ToString())) _f.NewConstructorCalls++;
+                        if (!IsInsideThrow(oc)) AddUnique(_f.CreatedTypes, CreatedTypeName(oc));
                     }
-                    else if (n is ImplicitObjectCreationExpressionSyntax)
+                    else if (n is ImplicitObjectCreationExpressionSyntax ic)
                     {
                         _f.NewConstructorCalls++;
+                        if (!IsInsideThrow(ic)) AddUnique(_f.CreatedTypes, CreatedTypeName(ic));
                     }
                 }
             }

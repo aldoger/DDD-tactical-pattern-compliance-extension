@@ -80,6 +80,8 @@ namespace DomainTacticalPatternCompliance
             foreach (var c in classStructureInfoList.Classes)
             {
                 DomainModelIdentifier.IdentifyDomainModels(c, domainModelList, domainEvents);
+                // method berstereotype "factory" di entity / value object → langsung disimpan sebagai factory method
+                domainModelList.AddFactoryMethods(c);
             }
 
             var aggregateIdentifier = new AggregateIdentifier(parser.Compilation);

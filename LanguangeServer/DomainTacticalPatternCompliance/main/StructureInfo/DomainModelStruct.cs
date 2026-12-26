@@ -98,6 +98,38 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public ClassStructureInfo? ClassInfo;
         public MethodStructureInfo? MethodInfo;
         public List<string> ObjectCreatedType = new List<string>();
+
+        // ---------------- khusus factory method (IsMethod = true) ----------------
+        // Factory method = method di entity / value object berstereotype "factory".
+        // ClassInfo sengaja tetap null untuk factory method; class pemiliknya ada di OwnerClassInfo,
+        // supaya kode yang memakai "ClassInfo != null" sebagai tanda factory class tidak tertukar.
+
+        /// <summary>Entity / value object pemilik method.</summary>
+        public DomainModelStruct? Owner;
+        public ClassStructureInfo? OwnerClassInfo;
+        public string? MethodName;
+        /// <summary>Tipe objek yang dikembalikan method (produk factory), mis. "OrderLine".</summary>
+        public string? ProductType;
+        public bool IsStaticMethod;
+        /// <summary>Produk = tipe pemilik sendiri: Order.Create(...) static, atau Money.Add(...) → new Money(...).</summary>
+        public bool CreatesOwnType;
+        /// <summary>Objek yang dibuat yang juga domain model (entity, value object, domain event).</summary>
+        public List<DomainModelStruct> CreatedDomainModels = new List<DomainModelStruct>();
+
+        public string? OwnerName => Owner?.Name;
+
+        public void SetOwner(DomainModelStruct owner, ClassStructureInfo ownerClass)
+        {
+            Owner = owner;
+            OwnerClassInfo = ownerClass;
+        }
+
+        public void AddCreatedDomainModel(DomainModelStruct domainModel)
+        {
+            if (!CreatedDomainModels.Contains(domainModel))
+                CreatedDomainModels.Add(domainModel);
+        }
+
         public void SetClassInfo(ClassStructureInfo classInfo)
         {
             ClassInfo = classInfo;
@@ -112,7 +144,8 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         }
         public void AddObjectCreatedType(string type)
         {
-            ObjectCreatedType.Add(type);
+            if (!string.IsNullOrWhiteSpace(type) && !ObjectCreatedType.Contains(type))
+                ObjectCreatedType.Add(type);
         }
 
         public Factory(string name)
@@ -141,7 +174,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
     {
         public ClassStructureInfo? ClassInfo;
         public AggregateType AggregateType;
-       
+
         public string? RootName;
         public void SetAggregateType(AggregateType aggregateType)
         {
@@ -165,6 +198,75 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public void AddDomainModel(DomainModelStruct domainModel)
         {
             DomainModels.Add(domainModel);
+            LinkCreatedDomainModels(domainModel);
+        }
+
+        // ---------------- factory method ----------------
+
+        public List<Factory> AddFactoryMethods(ClassStructureInfo cls)
+        {
+            var added = new List<Factory>();
+            DomainModelStruct? owner = DomainModels.FirstOrDefault(dm =>
+                (dm is Entity e && ReferenceEquals(e.ClassInfo, cls)) ||
+                (dm is ValueObject v && ReferenceEquals(v.ClassInfo, cls)));
+            if (owner == null) return added;
+
+            foreach (var m in cls.Methods)
+            {
+                if (!m.Stereotype.Contains(MethodStereotype.Factory)) continue;
+                if (DomainModels.OfType<Factory>().Any(f => f.IsMethod && ReferenceEquals(f.MethodInfo, m))) continue;
+
+                var facts = m.Facts;
+                // produk: objek baru yang dikembalikan; bila tidak diketahui, tipe kembalian (Task<T> → T)
+                string product = facts?.ReturnedCreatedTypes.FirstOrDefault(t => t.Length > 0)
+                                 ?? MethodFactsExtractor.ProductName(facts?.ReturnType ?? m.MethodDeclaration.ReturnType.ToString());
+
+                var factory = new Factory(FactoryMethodName(cls.ClassName, m));
+                factory.SetMethodInfo(m);
+                factory.SetOwner(owner, cls);
+                factory.MethodName = m.MethodName;
+                factory.ProductType = product;
+                factory.IsStaticMethod = facts?.IsStatic ?? false;
+                factory.CreatesOwnType = product == cls.ClassName;
+
+                // objek yang dibuat: produk lebih dulu, lalu semua objek lain yang di-new di method
+                factory.AddObjectCreatedType(product);
+                if (facts != null)
+                    foreach (var t in facts.CreatedTypes) factory.AddObjectCreatedType(t);
+
+                AddDomainModel(factory);   // CreatedDomainModels ikut diisi di LinkCreatedDomainModels
+                added.Add(factory);
+            }
+            return added;
+        }
+
+        private string FactoryMethodName(string owner, MethodStructureInfo m)
+        {
+            string name = $"{owner}.{m.MethodName}";
+            if (!ContainsDomainModel(name)) return name;
+
+            string withArity = $"{name}/{m.MethodDeclaration.ParameterList.Parameters.Count}";
+            string candidate = withArity;
+            for (int i = 2; ContainsDomainModel(candidate); i++) candidate = $"{withArity}#{i}";
+            return candidate;
+        }
+
+        private static bool IsCreatable(DomainModelStruct dm) => dm is Entity or ValueObject or DomainEvent;
+
+        private void LinkCreatedDomainModels(DomainModelStruct added)
+        {
+            if (added is Factory { IsMethod: true } factory)
+            {
+                foreach (var dm in DomainModels)
+                    if (IsCreatable(dm) && factory.ObjectCreatedType.Contains(dm.Name))
+                        factory.AddCreatedDomainModel(dm);
+            }
+            else if (IsCreatable(added))
+            {
+                foreach (var f in DomainModels.OfType<Factory>())
+                    if (f.IsMethod && f.ObjectCreatedType.Contains(added.Name))
+                        f.AddCreatedDomainModel(added);
+            }
         }
         public bool ConsistsOfDomainModels()
         {

@@ -22,6 +22,11 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     //
     //  Bagian yang BUKAN dari paper ditandai [EKSTENSI].
     //
+    //  [EKSTENSI] OWNERSHIP juga dari pembuatan lewat perantara: method entity yang memanggil
+    //    factory class, interface factory, atau static factory method entity lain
+    //    (AggregateIdentifierOptions.DelegatedCreationAsOwnership).
+    //    Membuat wadah kosong (new List<CreditCard>()) TIDAK dihitung: yang dibuat List, bukan CreditCard.
+    //
     //  [EKSTENSI] Fase 1–2 juga mengisi informasi akses di DomainModelList:
     //    DomainService.DomainModelInvolved, Repository.AccessedDomainModels, Repository.AccessedType
     //    (lihat DomainModelAccessResolver). Menggantikan DomainModelIdentifier.ResolveDomainModelReferences.
@@ -34,6 +39,16 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         /// entity yang dikembalikan → entity lain yang ikut dibuat.
         /// </summary>
         public bool FactoryCreationAsOwnership { get; init; } = true;
+
+        /// [EKSTENSI] Method entity yang membuat entity lain LEWAT PERANTARA juga dianggap bukti OWNERSHIP:
+        ///   - method factory class:            _creditCardFactory.Create(...), CreditCardFactory.Create(...)
+        ///   - lewat interface factory (DI):    ICreditCardFactory.Create(...)  (diimplementasikan factory class)
+        ///   - static factory method entity:    CreditCard.Create(...)
+        /// Yang dicatat adalah entity di TIPE KEMBALIAN method itu (CreditCard, Task&lt;CreditCard&gt;,
+        /// List&lt;CreditCard&gt;), dan — bila isi method-nya bisa ditelusuri — hanya bila method itu memang
+        /// membuatnya (bukan sekadar mencari / mengembalikan objek yang sudah ada).
+        /// Method INSTANCE entity lain (order.CreateInvoice()) tidak dihitung: yang membuat adalah Order.
+        public bool DelegatedCreationAsOwnership { get; init; } = true;
 
         /// juga dari parameter method entity ("field or method argument", paper 4.2.2).
         public bool MethodParameterAsReference { get; init; } = true;
@@ -68,11 +83,13 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     public readonly record struct CouplingScore(
         string A, string B, int Together, int TotalA, int TotalB, double Score, bool Promoted);
 
-    public readonly record struct IdReference(string FromEntity, string ToEntity, string Member);
+    /// Many = true bila member menyimpan BANYAK ID: nama berakhiran "Ids" (LoanItemIds) atau tipenya koleksi/array.
+    public readonly record struct IdReference(string FromEntity, string ToEntity, string Member, bool Many = false);
 
     /// Referensi BERARAH yang disimpan entity: field/properti <c>Member</c> milik <c>FromEntity</c>
     /// menyimpan objek <c>ToEntity</c> (ViaId = false) atau ID-nya (ViaId = true). Dipakai untuk C19.
-    public readonly record struct EntityReference(string FromEntity, string ToEntity, string Member, bool ViaId);
+    /// Many = true bila yang disimpan banyak (List&lt;LoanItem&gt;, LoanItemIds, Guid[] ...).
+    public readonly record struct EntityReference(string FromEntity, string ToEntity, string Member, bool ViaId, bool Many = false);
 
     public sealed class AggregateCandidate
     {
@@ -155,7 +172,8 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             if (EntityReferences.Count > 0)
             {
                 sb.AppendLine("Referensi berarah yang disimpan entity (dipakai C19; referensi ID BUKAN edge — DDD menganjurkan antar-aggregate lewat ID):");
-                foreach (var r in EntityReferences) sb.AppendLine($"  {r.FromEntity}.{r.Member} → {r.ToEntity}   [{(r.ViaId ? "ID" : "objek")}]");
+                foreach (var r in EntityReferences)
+                    sb.AppendLine($"  {r.FromEntity}.{r.Member} → {r.ToEntity}   [{(r.ViaId ? "ID" : "objek")}{(r.Many ? ", banyak" : "")}]");
             }
 
             Header("FASE 3 — Graph enhancement");
@@ -412,6 +430,11 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                         AddUnique(_factoryCreated, n, factory);
                 }
 
+            // factory method di entity / value object (DomainModelList.AddFactoryMethods): kunci = nama Factory, mis. "Order.AddLine"
+            foreach (var fm in dms.DomainModels.OfType<Factory>().Where(f => f.IsMethod))
+                foreach (var n in fm.ObjectCreatedType.Where(n => Entities.Contains(n) || ValueObjects.Contains(n)))
+                    AddUnique(_factoryCreated, n, fm.Name);
+
             foreach (var name in DomainServices.Concat(Repositories).Concat(FactoryClasses))
             {
                 var decl = _classes[name].ClassDeclaration;
@@ -502,6 +525,16 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         }
 
         public static bool IsPublic(MemberDeclarationSyntax m) => m.Modifiers.Any(SyntaxKind.PublicKeyword);
+
+        /// Entity yang dirujuk lewat nama atribut ID: "ResidenceId", "_orderLineId", "LoanItemIds",
+        /// juga bentuk jamak tak idiomatik "LoanItemsIds". Plural = nama berakhiran "Ids".
+        public (string Entity, bool Plural)? IdReferenceTarget(string memberName)
+        {
+            if (!IdNaming.TryParse(memberName, out var stem, out var plural)) return null;
+            foreach (var candidate in IdNaming.TargetCandidates(stem))
+                if (Entities.Contains(candidate)) return (candidate, plural);
+            return null;
+        }
     }
 
     // =====================================================================================
@@ -758,13 +791,27 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             }
 
             if (targetClass == null) return;
+
+            // entity yang disebut di tipe kembalian method yang dipanggil (untuk pembuatan lewat perantara)
+            var returned = ms != null
+                ? _ctx.EntityNamesIn(ms.ReturnType)
+                : _ctx.EntityNamesIn(targetDecl?.ReturnType);
+            string via = $"{targetClass}.{ms?.Name ?? targetDecl?.Identifier.Text}";
+
             if (!_ctx.IsDomainClass(targetClass))
             {
                 // [EKSTENSI] lewat interface (DI): catat class implementasinya sebagai domain class yang dipakai.
                 // Call graph TIDAK diteruskan ke implementasi, jadi transaksi Fase 3 tidak berubah.
                 if (ms?.ContainingType is { TypeKind: TypeKind.Interface } iface)
-                    foreach (var impl in _ctx.ImplementationsOf(iface))
+                {
+                    var impls = _ctx.ImplementationsOf(iface);
+                    foreach (var impl in impls)
                         if (impl != cls.ClassName) own.DomainClasses.Add(impl);
+
+                    // [EKSTENSI] interface factory: isi method tidak ditelusuri, jadi percaya tipe kembaliannya
+                    if (impls.Any(_ctx.FactoryClasses.Contains))
+                        RecordDelegatedCreation(node, own, cls, returned, createdByCallee: null, via);
+                }
                 return;   // di luar domain → berhenti
             }
 
@@ -777,8 +824,41 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             else if (targetClass != cls.ClassName) own.DomainClasses.Add(targetClass);     // [EKSTENSI]
 
             var targetCls = _ctx.Class(targetClass)!;
+            CallGraphNode? called = null;
             if (targetDecl != null && targetCls.ClassDeclaration.Members.Contains(targetDecl))
-                node.CalledMethods.Add(Trace(targetCls, targetDecl, stack));
+            {
+                called = Trace(targetCls, targetDecl, stack);
+                node.CalledMethods.Add(called);
+            }
+
+            // [EKSTENSI] pembuatan lewat factory class atau static factory method entity
+            bool isStatic = ms?.IsStatic ?? targetDecl?.Modifiers.Any(SyntaxKind.StaticKeyword) ?? false;
+            bool viaFactoryClass = _ctx.FactoryClasses.Contains(targetClass);
+            bool viaStaticFactory = _ctx.IsEntity(targetClass) && isStatic;
+            if (viaFactoryClass || viaStaticFactory)
+                RecordDelegatedCreation(node, own, cls, returned,
+                    createdByCallee: called is { IsRecursive: false } ? called.CreatedEntities : null, via);
+        }
+
+        /// [EKSTENSI] Method entity membuat entity lain lewat perantara (factory class / interface factory /
+        /// static factory method) → CreationRecord, sama seperti memanggil constructor-nya langsung.
+        /// <paramref name="createdByCallee"/> = entity yang benar-benar dibuat oleh method perantara
+        /// (null bila isinya tidak bisa ditelusuri; maka tipe kembalian dipercaya).
+        private void RecordDelegatedCreation(CallGraphNode node, MethodUsage own, ClassStructureInfo cls,
+                                             IEnumerable<string> returned, IEnumerable<string>? createdByCallee, string via)
+        {
+            if (!_opt.DelegatedCreationAsOwnership || !node.IsEntityMethod) return;
+
+            foreach (var product in returned.Distinct(StringComparer.Ordinal).ToList())
+            {
+                if (product == cls.ClassName) continue;                                          // membuat dirinya sendiri
+                if (createdByCallee != null && !createdByCallee.Contains(product)) continue;    // hanya mencari / mengembalikan
+
+                node.CreatedEntities.Add(product);
+                node.AccessedEntities.Add(product);
+                own.Entities.Add(product);
+                node.CreationRecords.Add(new CreationRecord(cls.ClassName, product, $"{node.FullName} via {via}", FromFactory: true));
+            }
         }
     }
 
@@ -933,6 +1013,8 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             {
                 foreach (var (memberName, type) in StateMembers(ctx.Class(e)!.ClassDeclaration))
                 {
+                    bool many = CollectionTypes.IsCollection(type);   // List<LoanItem>, Guid[], IReadOnlyList<Guid>, ...
+
                     foreach (var t in DomainContext.TypeNames(type).Distinct())
                     {
                         string vnode = opt.ShareValueObjectNodes ? t : DomainContext.OwnedNode(t, e);
@@ -943,18 +1025,16 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                         else if (ctx.IsEntity(t) && t != e)
                         {
                             refs.Add((e, t, $"{e}.{memberName}"));
-                            entityRefs.Add(new EntityReference(e, t, memberName, ViaId: false));
+                            entityRefs.Add(new EntityReference(e, t, memberName, ViaId: false, Many: many));
                         }
                     }
 
-                    // referensi lewat ID: ResidenceId, OrderLineIds, _orderLineId, ...
-                    var idName = memberName.TrimStart('_');
-                    if (idName.Length > 0) idName = char.ToUpperInvariant(idName[0]) + idName[1..];
-                    var m = Regex.Match(idName, "^(.+?)Ids?$");
-                    if (m.Success && ctx.IsEntity(m.Groups[1].Value) && m.Groups[1].Value != e)
+                    // referensi lewat ID: ResidenceId, _orderLineId (satu); OrderLineIds, List<Guid> OrderLineId (banyak)
+                    if (ctx.IdReferenceTarget(memberName) is { } id && id.Entity != e)
                     {
-                        idRefs.Add(new IdReference(e, m.Groups[1].Value, memberName));
-                        entityRefs.Add(new EntityReference(e, m.Groups[1].Value, memberName, ViaId: true));
+                        bool idMany = id.Plural || many;
+                        idRefs.Add(new IdReference(e, id.Entity, memberName, idMany));
+                        entityRefs.Add(new EntityReference(e, id.Entity, memberName, ViaId: true, Many: idMany));
                     }
                 }
 

@@ -15,13 +15,13 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
     public sealed record DomainModelSignals(
         bool HasIdentity,                   // variable member as the identity for entity and domain events
-        bool HasOtherIdAttribute,           // field/property/record parameter named ...Id that points to ANOTHER domain model (LoanId, CustomerId); own identity (Id, <Class>Id) excluded
+        bool HasOtherIdAttribute,           // field/property/record parameter named ...Id or ...Ids that points to ANOTHER domain model (LoanId, CustomerId, LoanItemIds); own identity (Id, <Class>Id) and bare "Ids" excluded
         int StateMemberCount,               // instance fields / auto-properties / record parameters
         bool HasStructuralEquality,         // record, struct, IEquatable<T>, or BOTH Equals and GetHashCode overridden for value object
         DomainEventEvidence EventEvidence,  // all evidence collected project-wide by DomainEventTypeCollector
         bool HasEventName,                  // class name ends with "Event" (e.g. OrderPlacedEvent)
         bool HasOccurrenceTime,             // DateTime/DateTimeOffset state member (OccurredOn, Timestamp, ...)
-        bool HasIdMember,                   // field/property/record parameter named Id or ending in "Id" (OrderId, CustomerId)
+        bool HasIdMember,                   // field/property/record parameter named Id/Ids or ending in "Id"/"Ids" (OrderId, CustomerId, LoanItemIds)
         bool IsImmutableOrSetOnce,          // >=1 state member; each immutable, or a private setter/field assigned only in constructors
         bool HasStateChangingMethods,       // some state member is assigned/incremented outside constructors (behaviour that changes state)
         bool HasPublisher,                  // some class publishes this type (DomainEventTypeCollector)
@@ -35,13 +35,89 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         double QueryVerbRatio,              // QueryVerbMethodCount / public methods
         double FactoryMethodRatio,          // public methods returning a new instance of ANOTHER type / public methods
         int SelfReturningMethods,           // With*-style methods returning a new instance of the own type
-        NameKind NameKind
+        NameKind NameKind,
+        bool HasOtherIdCollection = false   // an "other id" attribute that holds MANY ids: named ...Ids (LoanItemIds) or a collection/array (List<Guid> LoanItemId)
     );
+
+    /// <summary>
+    /// Penamaan atribut ID, dipakai bersama oleh DomainModelSignalExtractor dan AggregateIdentifier.
+    /// Bentuk yang dikenali (setelah awalan '_' dibuang dan huruf pertama dikapitalkan):
+    ///   "Id", "Ids"                 → stem kosong (identitas sendiri / tanpa target)
+    ///   "LoanId", "_loanId"           → stem "Loan", tunggal
+    ///   "LoanItemIds", "_loanItemIds" → stem "LoanItem", jamak
+    /// </summary>
+    public static class IdNaming
+    {
+        // stem sependek mungkin, lalu tepat "Ids" atau "Id" di akhir (peka huruf besar: "Paid", "Bids" tidak cocok)
+        private static readonly Regex Pattern = new("^(?<stem>.*?)(?<suffix>Ids|Id)$", RegexOptions.Compiled);
+
+        /// _loanItemIds → LoanItemIds
+        public static string Normalize(string memberName)
+        {
+            var n = memberName.TrimStart('_');
+            return n.Length == 0 ? n : char.ToUpperInvariant(n[0]) + n[1..];
+        }
+
+        /// Pisahkan nama ID: "LoanItemIds" → ("LoanItem", plural: true); "Id" → ("", false).
+        public static bool TryParse(string memberName, out string stem, out bool plural)
+        {
+            var m = Pattern.Match(Normalize(memberName));
+            stem = m.Success ? m.Groups["stem"].Value : "";
+            plural = m.Success && m.Groups["suffix"].Value == "Ids";
+            return m.Success;
+        }
+
+        public static bool IsIdName(string memberName) => TryParse(memberName, out _, out _);
+
+        /// Menunjuk domain model LAIN? Bukan bila tanpa stem ("Id", "Ids") atau identitas sendiri ("<Class>Id").
+        /// "<Class>Ids" dihitung sebagai referensi lain: identitas sendiri selalu tunggal.
+        public static bool IsOtherIdName(string memberName, string ownName) =>
+            TryParse(memberName, out var stem, out var plural) &&
+            stem.Length > 0 &&
+            !(stem == ownName && !plural);
+
+        /// Kandidat nama tipe yang dirujuk stem: apa adanya, lalu bentuk tunggalnya
+        /// (LoanItems → LoanItem, Categories → Category, Addresses → Address).
+        public static IEnumerable<string> TargetCandidates(string stem)
+        {
+            if (stem.Length == 0) yield break;
+            yield return stem;
+            if (stem.Length > 3 && stem.EndsWith("ies", StringComparison.Ordinal)) yield return stem[..^3] + "y";
+            if (stem.Length > 2 && stem.EndsWith("es", StringComparison.Ordinal)) yield return stem[..^2];
+            if (stem.Length > 1 && stem.EndsWith("s", StringComparison.Ordinal)) yield return stem[..^1];
+        }
+    }
+
+    /// <summary>Tipe yang menampung BANYAK nilai: array, koleksi, dictionary (termasuk versi read-only/immutable).</summary>
+    public static class CollectionTypes
+    {
+        private static readonly HashSet<string> Names = new(StringComparer.Ordinal)
+        {
+            "IEnumerable", "ICollection", "IList", "IReadOnlyCollection", "IReadOnlyList", "ISet", "IReadOnlySet",
+            "List", "HashSet", "SortedSet", "LinkedList", "Queue", "Stack",
+            "Collection", "ReadOnlyCollection", "ObservableCollection",
+            "ConcurrentBag", "ConcurrentQueue", "ConcurrentStack",
+            "ImmutableArray", "ImmutableList", "ImmutableHashSet", "ImmutableSortedSet", "IImmutableList", "IImmutableSet",
+            "IDictionary", "IReadOnlyDictionary", "Dictionary", "SortedDictionary", "SortedList",
+            "ConcurrentDictionary", "ImmutableDictionary", "IImmutableDictionary"
+        };
+
+        public static bool IsCollection(TypeSyntax? type) => type switch
+        {
+            ArrayTypeSyntax => true,
+            NullableTypeSyntax nt => IsCollection(nt.ElementType),
+            QualifiedNameSyntax q => IsCollection(q.Right),
+            AliasQualifiedNameSyntax aq => IsCollection(aq.Name),
+            GenericNameSyntax g => Names.Contains(g.Identifier.Text),
+            _ => false
+        };
+    }
 
     public static class DomainModelSignalExtractor
     {
         // SetOnce: mutable by declaration (private set, non-readonly private field) but only assigned in constructors.
-        private readonly record struct StateMember(string Name, string TypeName, bool Mutable, bool Injected, bool SetOnce = false);
+        // Many: the member holds many values (array / collection / dictionary, read-only ones included).
+        private readonly record struct StateMember(string Name, string TypeName, bool Mutable, bool Injected, bool SetOnce = false, bool Many = false);
 
         private static readonly HashSet<string> CrudVerbs = new(StringComparer.Ordinal)
         {
@@ -113,13 +189,13 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             return new DomainModelSignals(
                 HasIdentity: HasIdentity(type, ownName),
-                HasOtherIdAttribute: state.Any(s => IsOtherIdName(s.Name, ownName)),
+                HasOtherIdAttribute: state.Any(s => IdNaming.IsOtherIdName(s.Name, ownName)),
                 StateMemberCount: state.Count,
                 HasStructuralEquality: HasStructuralEquality(type),
                 EventEvidence: evidence,
                 HasEventName: DomainEventTypeCollector.HasEventName(ownName),
                 HasOccurrenceTime: state.Any(s => TemporalTypes.Contains(s.TypeName)),
-                HasIdMember: state.Any(s => IsIdName(s.Name)),
+                HasIdMember: state.Any(s => IdNaming.IsIdName(s.Name)),
                 IsImmutableOrSetOnce: state.Count > 0 && state.All(s => !s.Mutable || s.SetOnce),
                 HasStateChangingMethods: state.Any(m => AssignedOutsideConstructors(type, m.Name)),
                 HasPublisher: eventInfo?.HasPublisher ?? false,
@@ -133,7 +209,10 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 QueryVerbRatio: queryRatio,
                 FactoryMethodRatio: factoryRatio,
                 SelfReturningMethods: selfReturning,
-                NameKind: GetNameKind(ownName));
+                NameKind: GetNameKind(ownName),
+                HasOtherIdCollection: state.Any(s =>
+                    IdNaming.IsOtherIdName(s.Name, ownName) &&
+                    (s.Many || (IdNaming.TryParse(s.Name, out _, out var plural) && plural))));
         }
 
         // ------------------------------------------------------------ identity / equality
@@ -154,10 +233,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
             return props || fields || recordParam;
         }
-
-        private static bool IsIdName(string n) => n == "Id" || n.EndsWith("Id", StringComparison.Ordinal);
-
-        private static bool IsOtherIdName(string n, string ownName) => IsIdName(n) && n != "Id" && n != ownName + "Id";
 
         private static bool HasStructuralEquality(TypeDeclarationSyntax type)
         {
@@ -184,7 +259,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 foreach (var p in rpl.Parameters)
                 {
                     if (p.Type is null) continue;
-                    yield return new StateMember(p.Identifier.Text, TypeName(p.Type), IsMutableCollection(p.Type), false);
+                    yield return new StateMember(p.Identifier.Text, TypeName(p.Type), IsMutableCollection(p.Type), false,
+                                                 Many: CollectionTypes.IsCollection(p.Type));
                 }
             }
 
@@ -206,7 +282,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                                setter!.Modifiers.Any(SyntaxKind.PrivateKeyword) &&
                                !AssignedOutsideConstructors(type, p.Identifier.Text);
 
-                yield return new StateMember(p.Identifier.Text, tn, hasSet || collection, injected, setOnce);
+                yield return new StateMember(p.Identifier.Text, tn, hasSet || collection, injected, setOnce,
+                                             CollectionTypes.IsCollection(p.Type));
             }
 
             foreach (var f in type.Members.OfType<FieldDeclarationSyntax>())
@@ -225,7 +302,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 {
                     bool setOnce = !readOnly && !collection && isPrivate &&
                                    !AssignedOutsideConstructors(type, v.Identifier.Text);
-                    yield return new StateMember(v.Identifier.Text, tn, !readOnly || collection, injected, setOnce);
+                    yield return new StateMember(v.Identifier.Text, tn, !readOnly || collection, injected, setOnce,
+                                                 CollectionTypes.IsCollection(f.Declaration.Type));
                 }
             }
         }

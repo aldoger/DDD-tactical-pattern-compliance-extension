@@ -25,7 +25,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
         public bool CheckDomainEventPartIds { get; init; } = true;
 
         /// Satu parameter method domain service / repository yang menyebut sebuah domain model.
-        /// Target = nama entity / value object; ViaId = true bila yang dipegang adalah ID entity.
+        /// Target = nama tipe / entity yang disebut; ViaId = true bila yang dipegang adalah ID entity.
+        /// Hanya referensi ke entity part yang dilaporkan C19 (parameter value object diabaikan).
         /// File / Line = lokasi nama method (Line dimulai dari 1); null bila tidak diketahui.
         private readonly record struct ParameterReference(
             string HolderKind, string Holder, string Method, string Parameter, string Target, bool ViaId,
@@ -128,16 +129,19 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             return $"Aggregate {aggregateName} has members {otherMembers} that are neither its root nor aggregate parts, which violates the aggregate member constraint";
         }
 
-        private string WriteViolationDetailC22(string memberName, string rootName)
+        private string WriteViolationDetailC21Part(string partName, string aggregateName, string actualPattern)
         {
-            if (memberName == rootName)
-                return $"Aggregate root {rootName} is not created by any factory, which violates the aggregate creation constraint";
-            return $"Aggregate part {memberName} of aggregate {rootName} is not created by any factory, which violates the aggregate creation constraint";
+            return $"Aggregate part {partName} of aggregate {aggregateName} is {actualPattern}, so it is not a valid member of the aggregate: every member other than the aggregate root must be an aggregate part that is an entity or a value object, which violates the aggregate member constraint";
         }
 
-        private string WriteViolationDetailC23(string rootName)
+        private string WriteViolationDetailC22(string aggregateName)
         {
-            return $"Aggregate root {rootName} is not accessed by any repository, which violates the aggregate access constraint";
+            return $"Aggregate {aggregateName} is not created by any factory. ";
+        }
+
+        private string WriteViolationDetailC23(string aggregateName)
+        {
+            return $"Aggregate {aggregateName} is not accessed by any repository. ";
         }
 
         // "designed as ValueObject" or "not identified as any domain object"
@@ -200,6 +204,8 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
 
         /// C19: setiap pelanggaran dicatat atas nama class PEMEGANG (entity / domain service / repository),
         /// dengan lokasi field/properti (entity) atau method (domain service / repository) yang memegang part.
+        /// Entity di aggregate lain: tidak boleh memegang entity part maupun value object part.
+        /// Domain service / repository: hanya parameter berupa ENTITY part (objek atau ID) yang dilaporkan.
         private void ValidateConstraintC19(AggregateCandidate aggregate, AggregateIdentificationResult aggResult,
                                            DomainModelList domainList, List<ParameterReference> parameterRefs,
                                            List<(string Event, string Name, SyntaxToken Identifier, TypeSyntax Type)> eventMembers,
@@ -270,23 +276,19 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
                 }
             }
 
-            // ---- (c) part dipegang lewat PARAMETER method domain service / repository ----
+            // ---- (c) ENTITY part dipegang lewat PARAMETER method domain service / repository ----
             // Domain service & repository tidak pernah menjadi anggota aggregate, jadi setiap
-            // parameter yang menyebut sebuah part berarti part itu dipegang dari luar aggregate.
-            //   entity part : sebagai objek (OrderLine, List<OrderLine>, ...) ATAU sebagai ID
-            //                 (tipe OrderLineId / nama parameter orderLineId)
-            //   VO part     : hanya sebagai objek (Address, IEnumerable<Address>, ...)
+            // parameter yang menyebut sebuah entity part berarti part itu dipegang dari luar aggregate:
+            // sebagai objek (OrderLine, List<OrderLine>, ...) ATAU sebagai ID
+            // (tipe OrderLineId / nama parameter orderLineId).
+            // Value object part TIDAK dicek: VO tidak punya identitas, jadi parameter VO hanyalah
+            // salinan nilai (mis. kriteria query / input perhitungan), bukan referensi ke isi
+            // aggregate (Evans: root boleh menyerahkan salinan VO ke objek mana pun).
             // Factory TIDAK dicek: factory bertugas merakit aggregate beserta part-nya.
             foreach (var part in entityParts)
             {
                 ReportParameterHolders(part, aggregateName,
                     parameterRefs.Where(r => r.Target == part), vlist);
-            }
-
-            foreach (var vo in aggregate.ValueObjects)
-            {
-                ReportParameterHolders(vo, aggregateName,
-                    parameterRefs.Where(r => r.Target == vo && !r.ViaId), vlist);
             }
 
             // ---- (d) ENTITY part dipegang lewat FIELD / PROPERTI domain event ----
@@ -533,21 +535,51 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             vlist.AddViolation(violation);
         }
 
-        /// C21. Lokasi: sama seperti C17 (class root, atau class anggota pertama bila tanpa root).
+        /// C21.
+        /// (a) Aggregate harus punya root, dan anggota selain root harus berupa part.
+        ///     Lokasi: sama seperti C17 (class root, atau class anggota pertama bila tanpa root).
+        /// (b) Setiap aggregate part harus berpola entity atau value object (enum dilewati).
+        ///     Lokasi: deklarasi class part; bila tidak ditemukan, field/properti pertama di entity
+        ///     aggregate ini yang bertipe part tersebut (sama seperti C18).
         private void ValidateConstraintC21(AggregateCandidate aggregate, ViolationList vlist, DomainModelList domainList)
         {
+            var name = AggregateName(aggregate);
+
+            // ---- (a) anggota yang bukan root maupun part ----
             var otherMembers = aggregate.Members
                 .Where(m => m != aggregate.Root)
                 .Where(m => aggregate.TypeOf(m) != AggregateType.AGGREGATE_PART)
                 .ToList();
             bool hasRoot = aggregate.Root != null;
-            if (hasRoot && otherMembers.Count == 0) return;
+            if (!hasRoot || otherMembers.Count > 0)
+            {
+                var (file, line) = AggregateLocation(aggregate, domainList);
+                AddViolation(vlist, Constraint.CONSTRAINT_C21, name,
+                    WriteViolationDetailC21(name, hasRoot, otherMembers.Count, string.Join(", ", otherMembers)),
+                    file, line);
+            }
 
-            var name = AggregateName(aggregate);
-            var (file, line) = AggregateLocation(aggregate, domainList);
-            AddViolation(vlist, Constraint.CONSTRAINT_C21, name,
-                WriteViolationDetailC21(name, hasRoot, otherMembers.Count, string.Join(", ", otherMembers)),
-                file, line);
+            // ---- (b) aggregate part yang bukan entity / value object ----
+            var parts = aggregate.Parts
+                .Where(p => p != aggregate.Root)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(p => p, StringComparer.Ordinal);
+
+            foreach (var part in parts)
+            {
+                if (aggregate.Enums.Contains(part)) continue;   // enum boleh menjadi part
+
+                var domain = domainList.GetDomainModelFirst(part);
+                if (domain is Entity || domain is ValueObject) continue;
+
+                var (file, line) = ClassLocation(ClassOf(domainList, part));
+                if (file == null)
+                    (file, line) = UsageLocation(part, aggregate.Entities, domainList);
+
+                AddViolation(vlist, Constraint.CONSTRAINT_C21, part,
+                    WriteViolationDetailC21Part(part, name, DescribePattern(domain)),
+                    file, line);
+            }
         }
 
         private void ValidateConstraintC22(AggregateIdentificationResult aggResult, ViolationList vlist)
@@ -556,29 +588,16 @@ namespace DomainTacticalPatternCompliance.main.CodeValidation
             foreach (var aggregate in aggregates)
             {
                 var root = aggregate.Root;
-                if (root != null && aggResult.FactoriesCreating(root).Count == 0)
+                if (root == null) continue;
+
+                if (aggResult.FactoriesCreating(root).Count == 0)
                 {
                     Violation violation = new Violation(
                          root,
                          Constraint.CONSTRAINT_C22,
                          ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
-                         WriteViolationDetailC22(root, AggregateName(aggregate)));
+                         WriteViolationDetailC22(AggregateName(aggregate)));
                     vlist.AddViolation(violation);
-                }
-
-                var parts = aggregate.Parts;
-                foreach (var part in parts)
-                {
-                    if (aggregate.Enums.Contains(part)) continue; // enums doesn't need to be created by factory
-                    if (aggResult.FactoriesCreating(part).Count == 0)
-                    {
-                        Violation violation = new Violation(
-                             part,
-                             Constraint.CONSTRAINT_C22,
-                             ConstraintDescriptions.GetDescription(Constraint.CONSTRAINT_C22),
-                             WriteViolationDetailC22(part, AggregateName(aggregate)));
-                        vlist.AddViolation(violation);
-                    }
                 }
             }
         }
