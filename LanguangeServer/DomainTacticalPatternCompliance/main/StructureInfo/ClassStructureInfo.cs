@@ -11,7 +11,7 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public MethodDeclarationSyntax MethodDeclaration;
         public List<MethodStereotype> Stereotype = new();
         public MethodFacts? Facts;
-        public void AddStereotype(MethodStereotype stereotype)
+        private void AddStereotype(MethodStereotype stereotype)
         {
             if (!Stereotype.Contains(stereotype))
                 Stereotype.Add(stereotype);

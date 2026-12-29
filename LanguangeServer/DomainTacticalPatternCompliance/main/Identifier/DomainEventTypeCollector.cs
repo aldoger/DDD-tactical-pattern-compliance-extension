@@ -19,7 +19,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         HandledAsMessage = 1 << 4, // NServiceBus IHandleMessages<X>: command OR event -> weak
         MarkerType = 1 << 5,       // implements IDomainEvent / IEvent / INotification, or derives from DomainEvent
         EventsNamespace = 1 << 6,  // NServiceBus convention: namespace contains "Events" (Listing 18-7) -> weak
-        Attribute = 1 << 7,        // [DomainEvent]
         EventName = 1 << 8,        // class name ends with "Event" (e.g. OrderPlacedEvent) -> weak
     }
 
@@ -61,7 +60,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         /// </summary>
         public const DomainEventEvidence Strong =
             DomainEventEvidence.Raised | DomainEventEvidence.Subscribed | DomainEventEvidence.NativeEvent |
-            DomainEventEvidence.Handled | DomainEventEvidence.MarkerType | DomainEventEvidence.Attribute;
+            DomainEventEvidence.Handled | DomainEventEvidence.MarkerType;
 
         // Send(...) is deliberately NOT here: bus.Send sends a command (e.g. RefundDueToLateDelivery), not an event.
         private static readonly HashSet<string> PublishVerbs = new(StringComparer.Ordinal)
@@ -115,25 +114,18 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
         // ------------------------------------------------------------ collection
 
-        /// <summary>
-        /// Pass 1 (evidence only): which types are domain events, and why.
-        /// </summary>
         public static IReadOnlyDictionary<string, DomainEventEvidence> Collect(IEnumerable<SyntaxTree> trees) =>
             CollectDetailed(trees).ToDictionary(kv => kv.Key, kv => kv.Value.Evidence, StringComparer.Ordinal);
 
-        /// <summary>
-        /// Pass 1, run once before classification: every type used as an event, with its publishers and subscribers.
-        /// A publisher is a class that publishes the type through a publish mechanism; creating an object alone
-        /// is not publishing it.
-        /// </summary>
         public static IReadOnlyDictionary<string, DomainEventInfo> CollectDetailed(IEnumerable<SyntaxTree> trees)
         {
             var treeList = trees.ToList();
             var roots = treeList.Select(t => t.GetRoot()).ToList();
 
-            var declaredTypes = roots
-                .SelectMany(r => r.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
-                .Select(t => t.Identifier.Text)
+            // Only classes can be domain events; records, structs, interfaces and enums are out of scope.
+            var declaredClasses = roots
+                .SelectMany(r => r.DescendantNodes().OfType<ClassDeclarationSyntax>())
+                .Select(c => c.Identifier.Text)
                 .ToHashSet(StringComparer.Ordinal);
 
             var delegates = roots
@@ -141,13 +133,15 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                 .GroupBy(d => d.Identifier.Text)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+            // All type kinds are read here, because a class can get its marker through an interface
+            // (class OrderPlaced : IMyEvent, interface IMyEvent : IDomainEvent).
             var typeDecls = roots.SelectMany(r => r.DescendantNodes().OfType<TypeDeclarationSyntax>()).ToList();
             var markerNames = MarkerNamesIncludingProjectBases(typeDecls);
 
             var infos = new Dictionary<string, DomainEventInfo>(StringComparer.Ordinal);
             DomainEventInfo? Info(string? name)
             {
-                if (string.IsNullOrEmpty(name) || !declaredTypes.Contains(name)) return null; // ignore framework types
+                if (string.IsNullOrEmpty(name) || !declaredClasses.Contains(name)) return null; // ignore framework types and non-classes
                 if (!infos.TryGetValue(name, out var info)) infos[name] = info = new DomainEventInfo(name);
                 return info;
             }
@@ -167,7 +161,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             {
                 // ---- C# `event` keyword (Listing 18-4): the DECLARING type is the publisher,
                 //      the delegate's parameter type is the event
-                foreach (var (typeSyntax, names, node) in EventMemberDeclarations(root))
+                foreach (var (typeSyntax, names, node) in EventMemberDeclarations(root).Where(m => BelongsToClass(m.node)))
                 {
                     var carried = EventTypesCarriedBy(typeSyntax, delegates).ToList();
                     foreach (var ev in carried)
@@ -186,7 +180,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             foreach (var root in roots)
             {
                 // ---- Invocations: Raise/Publish (publisher) and Register/Subscribe (subscriber)
-                foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(BelongsToClass))
                 {
                     var (verb, typeArgs, receiver) = Describe(inv.Expression);
                     if (verb is null) continue;
@@ -235,7 +229,7 @@ namespace DomainTacticalPatternCompliance.main.Identifier
 
                 // ---- `x.SomeEvent += handler` (Listing 18-5): the enclosing class subscribes to a C# event
                 foreach (var asg in root.DescendantNodes().OfType<AssignmentExpressionSyntax>()
-                             .Where(a => a.IsKind(SyntaxKind.AddAssignmentExpression)))
+                             .Where(a => a.IsKind(SyntaxKind.AddAssignmentExpression) && BelongsToClass(a)))
                 {
                     string? member = asg.Left switch
                     {
@@ -248,8 +242,8 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                             subscribers.Add((ev, $"subscribes with '{asg.Left} +='", asg, null, false));
                 }
 
-                // ---- Type declarations: handler interfaces (subscribers), markers, attributes, namespace
-                foreach (var type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+                // ---- Class declarations: handler interfaces (subscribers), markers, namespace, name
+                foreach (var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
                 {
                     string self = type.Identifier.Text;
 
@@ -271,16 +265,12 @@ namespace DomainTacticalPatternCompliance.main.Identifier
                         }
                     }
 
-                    // Interfaces, abstract base classes and static classes are never events themselves
-                    // (IDomainEvent, abstract DomainEventBase, static DomainEvents).
+                    // Abstract base classes and static classes are never events themselves
+                    // (abstract DomainEventBase, static DomainEvents).
                     if (!IsConcrete(type)) continue;
 
                     if (BaseNames(type).Any(markerNames.Contains))
                         AddEvidence(self, DomainEventEvidence.MarkerType);
-
-                    if (type.AttributeLists.SelectMany(l => l.Attributes)
-                        .Any(a => SimpleName(a.Name) is "DomainEvent" or "DomainEventAttribute"))
-                        AddEvidence(self, DomainEventEvidence.Attribute);
 
                     if (NamespaceOf(type).Contains("Events", StringComparison.Ordinal))
                         AddEvidence(self, DomainEventEvidence.EventsNamespace);
@@ -397,9 +387,13 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             return null; // `new(...)` without a type needs a SemanticModel
         }
 
-        private static bool IsConcrete(TypeDeclarationSyntax t) =>
-            t is not InterfaceDeclarationSyntax &&
-            !t.Modifiers.Any(m => m.IsKind(SyntaxKind.AbstractKeyword) || m.IsKind(SyntaxKind.StaticKeyword));
+        // The nearest enclosing type is a class. Top-level statements (no enclosing type) also count,
+        // because the compiler turns them into a class. Code inside a record, struct or interface is ignored.
+        private static bool BelongsToClass(SyntaxNode node) =>
+            node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>() is null or ClassDeclarationSyntax;
+
+        private static bool IsConcrete(ClassDeclarationSyntax c) =>
+            !c.Modifiers.Any(m => m.IsKind(SyntaxKind.AbstractKeyword) || m.IsKind(SyntaxKind.StaticKeyword));
 
         private static IEnumerable<string> BaseNames(TypeDeclarationSyntax t) =>
             t.BaseList?.Types.Select(b => SimpleName(b.Type)) ?? Enumerable.Empty<string>();

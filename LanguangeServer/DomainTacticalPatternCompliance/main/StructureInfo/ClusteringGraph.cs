@@ -7,7 +7,6 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
     public enum EdgeType
     {
         Reference,   // 0.1
-        Coupled,     // 1.5
         Ownership,   // 2.0
         Embedded,    // 2.0
         Value        // 2.0
@@ -15,14 +14,14 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
 
     public static class EdgeTypeInfo
     {
+        /// Bobot bawaan. SAC tidak memakainya; hanya untuk derajat saat memilih root aggregate.
         public static double Baseline(this EdgeType t) => t switch
         {
             EdgeType.Reference => 0.1,
-            EdgeType.Coupled => 1.5,
             _ => 2.0
         };
 
-        /// <summary>Edge kuat: dipakai SAC untuk menyatukan node.</summary>
+        /// Edge kuat: dipakai SAC untuk menyatukan node.
         public static bool IsStrong(this EdgeType t) =>
             t is EdgeType.Ownership or EdgeType.Embedded or EdgeType.Value;
 
@@ -31,29 +30,25 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
 
     public sealed class ClusterEdge
     {
-        /// <summary>Ujung edge, selalu terurut (A &lt; B) karena graf tak berarah.</summary>
+        /// Ujung edge, selalu terurut (A &lt; B) karena graf tak berarah.
         public string A { get; }
         public string B { get; }
-        public EdgeType Type { get; set; }
-        public double Weight { get; set; }
-        /// <summary>Untuk OWNERSHIP: entity pembuat (arah creator → created). Null untuk jenis lain.</summary>
+        public EdgeType Type { get; }
+        public double Weight => Type.Baseline();
+        /// Untuk OWNERSHIP: entity pembuat (arah creator → created). Null untuk jenis lain.
         public string? Owner { get; set; }
         public string Reason { get; set; }
 
-        public ClusterEdge(string a, string b, EdgeType type, double weight, string reason, string? owner = null)
+        public ClusterEdge(string a, string b, EdgeType type, string reason, string? owner = null)
         {
             (A, B) = string.CompareOrdinal(a, b) <= 0 ? (a, b) : (b, a);
-            Type = type; Weight = weight; Reason = reason; Owner = owner;
+            Type = type; Reason = reason; Owner = owner;
         }
 
         public string Other(string v) => v == A ? B : A;
-        public ClusterEdge Clone() => new(A, B, Type, Weight, Reason, Owner);
+        public ClusterEdge Clone() => new(A, B, Type, Reason, Owner);
     }
 
-    /// <summary>
-    /// Graf berbobot tak berarah, satu edge per pasangan node (adjacency lewat dictionary pasangan).
-    /// Node = entity, value object, dan enum.
-    /// </summary>
     public class ClusteringGraph
     {
         private readonly Dictionary<(string, string), ClusterEdge> _edges = new();
@@ -68,12 +63,11 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
         public ClusterEdge? GetEdge(string a, string b) =>
             _edges.TryGetValue(Key(a, b), out var e) ? e : null;
 
-        /// <summary>Tambah atau timpa edge a–b.</summary>
-        public ClusterEdge SetEdge(string a, string b, EdgeType type, string reason,
-                                   double? weight = null, string? owner = null)
+        /// Tambah atau timpa edge a–b.
+        public ClusterEdge SetEdge(string a, string b, EdgeType type, string reason, string? owner = null)
         {
             Nodes.Add(a); Nodes.Add(b);
-            var e = new ClusterEdge(a, b, type, weight ?? type.Baseline(), reason, owner);
+            var e = new ClusterEdge(a, b, type, reason, owner);
             _edges[Key(a, b)] = e;
             return e;
         }

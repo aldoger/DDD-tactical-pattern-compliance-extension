@@ -17,10 +17,14 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     //
     //   Fase 1  Call graph per "unit perilaku domain" (pengganti endpoint)
     //   Fase 2  ClusteringGraph awal       : REFERENCE / VALUE / EMBEDDED
-    //   Fase 3  Graph enhancement          : OWNERSHIP / COUPLED + bobot REFERENCE
+    //   Fase 3  Graph enhancement          : OWNERSHIP (dari CreationRecord)
     //   Fase 4  Clustering                 : Strict Aggregate Clustering (SAC)
     //
     //  Bagian yang BUKAN dari paper ditandai [EKSTENSI].
+    //
+    //  [PENYEDERHANAAN] Coupling score dan edge COUPLED (Fase 3 di paper) tidak dihitung, karena SAC hanya
+    //    menyatukan node lewat OWNERSHIP, EMBEDDED, dan VALUE. Isi cluster tidak berubah; hanya pemilihan root
+    //    saat seri yang kini memakai bobot bawaan edge, bukan skor coupling.
     //
     //  [EKSTENSI] OWNERSHIP juga dari pembuatan lewat perantara: method entity yang memanggil
     //    factory class, interface factory, atau static factory method entity lain
@@ -34,10 +38,8 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
 
     public sealed class AggregateIdentifierOptions
     {
-        /// <summary>
         /// Factory class yang membuat beberapa entity dalam satu method dianggap bukti OWNERSHIP:
         /// entity yang dikembalikan → entity lain yang ikut dibuat.
-        /// </summary>
         public bool FactoryCreationAsOwnership { get; init; } = true;
 
         /// [EKSTENSI] Method entity yang membuat entity lain LEWAT PERANTARA juga dianggap bukti OWNERSHIP:
@@ -63,8 +65,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         /// <c>Repository.AccessedDomainModels</c>.
         /// false (bawaan): LANGSUNG — hanya yang disebut di method class itu sendiri (termasuk helper privat
         /// di class yang sama). Cocok untuk cek kepatuhan, mis. "domain service hanya memakai aggregate root".
-        /// true: TRANSITIF — ikut isi method lain yang dipanggil (entity, service lain), sama seperti
-        /// "transaksi" di Fase 3.
+        /// true: TRANSITIF — ikut isi method lain yang dipanggil (entity, service lain).
         public bool TransitiveDomainModelAccess { get; init; } = false;
     }
 
@@ -79,9 +80,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         IReadOnlyList<string> Entities,
         IReadOnlyList<string> ValueObjects,
         IReadOnlyList<string> DomainClasses);
-
-    public readonly record struct CouplingScore(
-        string A, string B, int Together, int TotalA, int TotalB, double Score, bool Promoted);
 
     /// Many = true bila member menyimpan BANYAK ID: nama berakhiran "Ids" (LoanItemIds) atau tipenya koleksi/array.
     public readonly record struct IdReference(string FromEntity, string ToEntity, string Member, bool Many = false);
@@ -112,8 +110,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         public ClusteringGraph InitialGraph { get; init; } = new();
         public ClusteringGraph EnhancedGraph { get; init; } = new();
         public List<string> OwnershipLog { get; init; } = new();
-        public List<CouplingScore> CouplingScores { get; init; } = new();
-        public double DynamicThreshold { get; init; }
         public List<IdReference> IdReferences { get; init; } = new();
         public List<AggregateCandidate> StrictAggregates { get; init; } = new();
         public List<EntityReference> EntityReferences { get; init; } = new();
@@ -147,7 +143,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 {
                     sb.AppendLine($"\n#{i++} ({cg.UnitKind})");
                     cg.Print(sb);
-                    sb.AppendLine($"    ⇒ entity dalam unit ini: [{string.Join(", ", cg.AllEntities().OrderBy(x => x))}]");
                 }
             }
 
@@ -177,19 +172,9 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             }
 
             Header("FASE 3 — Graph enhancement");
-            sb.AppendLine("Langkah 1 — OWNERSHIP:");
+            sb.AppendLine("OWNERSHIP dari CreationRecord:");
             if (OwnershipLog.Count == 0) sb.AppendLine("  (tidak ada)");
             foreach (var l in OwnershipLog) sb.AppendLine("  " + l);
-            sb.AppendLine("\nLangkah 2 — coupling score untuk REFERENCE yang tersisa:");
-            if (CouplingScores.Count == 0) sb.AppendLine("  (tidak ada edge REFERENCE)");
-            else
-            {
-                sb.AppendLine($"  {"pasangan",-28}{"bersama",8}{"tot A",7}{"tot B",7}{"skor",8}   hasil");
-                foreach (var s in CouplingScores)
-                    sb.AppendLine($"  {s.A + " — " + s.B,-28}{s.Together,8}{s.TotalA,7}{s.TotalB,7}{s.Score,8:0.000}   " +
-                                  (s.Promoted ? "⇒ COUPLED (1.5)" : $"tetap REFERENCE, bobot {s.Score:0.000}"));
-                sb.AppendLine($"  Dynamic threshold = rata-rata {CouplingScores.Count} skor = {DynamicThreshold:0.000}");
-            }
             sb.AppendLine("\nGraf akhir:");
             foreach (var e in EnhancedGraph.Edges.OrderBy(e => e.Type).ThenBy(e => e.A).ThenBy(e => e.B))
                 sb.AppendLine($"  {e.Type.ToText(),-10} {e.A} — {e.B}   w={e.Weight:0.###}");
@@ -245,7 +230,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             DomainModelAccessResolver.FillRepositoryType(dms, ctx, access);
 
             // Fase 3
-            var enh = GraphEnhancer.Enhance(graph, units, ctors);
+            var ownershipLog = GraphEnhancer.Enhance(graph, units, ctors);
 
             // Fase 4
             var sac = StrictAggregateClustering.Cluster(graph);
@@ -258,9 +243,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 ConstructorGraphs = ctors,
                 InitialGraph = initial,
                 EnhancedGraph = graph,
-                OwnershipLog = enh.OwnershipLog,
-                CouplingScores = enh.Scores,
-                DynamicThreshold = enh.Threshold,
+                OwnershipLog = ownershipLog,
                 IdReferences = idRefs,
                 EntityReferences = entityRefs,
                 DomainModelAccess = access,
@@ -289,6 +272,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 double Degree(string e) => g.EdgesOf(e).Where(x => cluster.Contains(x.Other(e))).Sum(x => x.Weight);
 
                 // root: tidak dibuat oleh entity lain di cluster → paling banyak membuat → derajat terbesar → nama
+                // (derajat = jumlah bobot bawaan edge di dalam cluster, lihat EdgeTypeInfo.Baseline)
                 root = entities
                     .OrderBy(e => IsCreated(e) ? 1 : 0)
                     .ThenByDescending(Creates)
@@ -454,9 +438,9 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             return m;
         }
 
-        /// <summary>Nama node VO/enum milik entity tertentu: "Money@Product".</summary>
+        /// Nama node VO/enum milik entity tertentu: "Money@Product".
         public static string OwnedNode(string type, string owner) => $"{type}@{owner}";
-        /// <summary>"Money@Product" → "Money"; nama lain dikembalikan apa adanya.</summary>
+        /// "Money@Product" → "Money"; nama lain dikembalikan apa adanya.
         public static string TypeOf(string node) { int i = node.IndexOf('@'); return i < 0 ? node : node[..i]; }
 
         public bool IsEntity(string n) => Entities.Contains(n);
@@ -499,7 +483,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             }
         }
 
-        /// <summary>Semua nama tipe dalam sebuah TypeSyntax (Task&lt;List&lt;Order?&gt;&gt; → Task, List, Order).</summary>
+        /// Semua nama tipe dalam sebuah TypeSyntax (Task&lt;List&lt;Order?&gt;&gt; → Task, List, Order).
         public static IEnumerable<string> TypeNames(TypeSyntax? type)
         {
             switch (type)
@@ -599,7 +583,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         ///   - method publik entity, kecuali yang hanya "get" (mengembalikan field saja)
         ///   - method publik domain service dan factory class
         ///   - method publik repository
-        /// Constructor entity ditelusuri terpisah: hanya untuk CreationRecord, bukan transaksi.
+        /// Constructor entity ditelusuri terpisah: hanya untuk CreationRecord.
         public (List<CallGraphNode> Units, List<CallGraphNode> Constructors) BuildAll()
         {
             var units = new List<CallGraphNode>();
@@ -662,22 +646,16 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
 
             // method entity selalu menyentuh entity-nya sendiri
             if (isEntity)
-            {
-                node.AccessedEntities.Add(cls.ClassName);
                 own.Entities.Add(cls.ClassName);
-            }
 
             // parameter bertipe entity
             foreach (var p in decl.ParameterList.Parameters)
-            {
-                node.AccessedEntities.UnionWith(_ctx.EntityNamesIn(p.Type));
                 Use(own, p.Type);
-            }
 
-            // tipe kembalian ikut dihitung sebagai "diakses" (tidak memengaruhi transaksi Fase 3)
+            // tipe kembalian ikut dihitung sebagai "dipakai"
             Use(own, (decl as MethodDeclarationSyntax)?.ReturnType);
 
-            // perubahan state sendiri: pakai fakta & stereotype yang sudah dihitung (Stereocode)
+            // perubahan state sendiri (hanya untuk log call graph): fakta & stereotype yang sudah dihitung (Stereocode)
             if (isEntity && !node.IsConstructor && _ctx.MethodInfo(decl) is { Facts: { } f } msi)
             {
                 bool mutator = msi.Stereotype.Any(s => s.IsMutator());
@@ -705,13 +683,9 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                             break;
 
                         case IdentifierNameSyntax id:
-                            {
-                                // variabel / properti / parameter bertipe entity (dan VO) yang dipakai
-                                var idType = sm.GetTypeInfo(id).Type;
-                                node.AccessedEntities.UnionWith(_ctx.EntityNamesIn(idType));
-                                Use(own, idType);
-                                break;
-                            }
+                            // variabel / properti / parameter bertipe entity (dan VO) yang dipakai
+                            Use(own, sm.GetTypeInfo(id).Type);
+                            break;
                     }
                 }
             }
@@ -719,7 +693,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             // info anak ikut "naik" ke induk (seperti log paper)
             foreach (var c in node.CalledMethods)
             {
-                node.AccessedEntities.UnionWith(c.AccessedEntities);
                 node.DefinedEntities.UnionWith(c.DefinedEntities);
                 node.CreatedEntities.UnionWith(c.CreatedEntities);
             }
@@ -747,7 +720,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             if (!_ctx.IsEntity(name)) return;
 
             node.CreatedEntities.Add(name);
-            node.AccessedEntities.Add(name);
             own.Entities.Add(name);
 
             // entity A memanggil constructor entity B → CreationRecord (paper 4.2.1)
@@ -801,7 +773,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             if (!_ctx.IsDomainClass(targetClass))
             {
                 // [EKSTENSI] lewat interface (DI): catat class implementasinya sebagai domain class yang dipakai.
-                // Call graph TIDAK diteruskan ke implementasi, jadi transaksi Fase 3 tidak berubah.
+                // Call graph TIDAK diteruskan ke implementasi.
                 if (ms?.ContainingType is { TypeKind: TypeKind.Interface } iface)
                 {
                     var impls = _ctx.ImplementationsOf(iface);
@@ -816,10 +788,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             }
 
             if (_ctx.IsEntity(targetClass))
-            {
-                node.AccessedEntities.Add(targetClass);
                 own.Entities.Add(targetClass);
-            }
             else if (_ctx.IsValueObject(targetClass)) own.ValueObjects.Add(targetClass);   // [EKSTENSI]
             else if (targetClass != cls.ClassName) own.DomainClasses.Add(targetClass);     // [EKSTENSI]
 
@@ -855,7 +824,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 if (createdByCallee != null && !createdByCallee.Contains(product)) continue;    // hanya mencari / mengembalikan
 
                 node.CreatedEntities.Add(product);
-                node.AccessedEntities.Add(product);
                 own.Entities.Add(product);
                 node.CreationRecords.Add(new CreationRecord(cls.ClassName, product, $"{node.FullName} via {via}", FromFactory: true));
             }
@@ -867,7 +835,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         private const string RepositoryKind = "repository";
         private const string DomainServiceKind = "domain service";
 
-        /// <summary>Fase 1: daftar domain model yang diakses, dari pemakaian per method di call graph.</summary>
+        /// Fase 1: daftar domain model yang diakses, dari pemakaian per method di call graph.
         public static List<DomainModelAccessInfo> FillAccessedModels(
             DomainModelList dms, DomainContext ctx, CallGraphBuilder cg, AggregateIdentifierOptions opt)
         {
@@ -949,7 +917,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             return acc;
         }
 
-        /// <summary>Nama → objek DomainModelStruct, dengan jenis yang cocok (entity hanya dipetakan ke Entity, dst.).</summary>
+        /// Nama → objek DomainModelStruct, dengan jenis yang cocok (entity hanya dipetakan ke Entity, dst.).
         private static IEnumerable<DomainModelStruct> Resolve(
             DomainModelList dms, MethodUsage u, bool includeDomainClasses, DomainModelStruct self)
         {
@@ -974,7 +942,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         private static IReadOnlyList<string> Sorted(IEnumerable<string> xs) =>
             xs.OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        /// <summary>2 = nama repository persis menunjuk tipe ini, 1 = berakhiran nama tipe (EfOrderRepository), 0 = tidak.</summary>
+        /// 2 = nama repository persis menunjuk tipe ini, 1 = berakhiran nama tipe (EfOrderRepository), 0 = tidak.
         private static int NameMatch(string repository, string type)
         {
             string stem = repository;
@@ -1078,11 +1046,10 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
 
     internal static class GraphEnhancer
     {
-        public sealed record Result(List<string> OwnershipLog, List<CouplingScore> Scores, double Threshold);
-
-        public static Result Enhance(ClusteringGraph g, List<CallGraphNode> units, List<CallGraphNode> ctors)
+        /// OWNERSHIP dari CreationRecord yang ditemukan di method dan constructor entity (dan factory class).
+        /// Mengembalikan log perubahan edge untuk laporan.
+        public static List<string> Enhance(ClusteringGraph g, List<CallGraphNode> units, List<CallGraphNode> ctors)
         {
-            // ---- Langkah 1: OWNERSHIP dari CreationRecord (method + constructor entity) ----
             var log = new List<string>();
             var seen = new HashSet<(string, string)>();
             foreach (var rec in units.Concat(ctors).SelectMany(cg => cg.Walk()).SelectMany(n => n.CreationRecords))
@@ -1094,38 +1061,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 log.Add($"{rec.Creator} → {rec.Created}: {(old?.Type.ToText() ?? "(tidak ada)")} ⇒ OWNERSHIP (2.0)   " +
                         $"[ditemukan di {rec.FoundIn}{(rec.FromFactory ? ", lewat factory" : "")}]");
             }
-
-            // ---- Langkah 2: coupling score (1 unit = 1 transaksi) ----
-            var tx = units.Select(u => u.AllEntities()).ToList();
-            var total = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var t in tx)
-                foreach (var e in t)
-                    total[e] = total.GetValueOrDefault(e) + 1;
-
-            var refEdges = g.Edges.Where(e => e.Type == EdgeType.Reference).ToList();
-            var raw = new List<(ClusterEdge Edge, int Both, int TA, int TB, double Score)>();
-            foreach (var e in refEdges)
-            {
-                int both = tx.Count(t => t.Contains(e.A) && t.Contains(e.B));
-                int ta = total.GetValueOrDefault(e.A), tb = total.GetValueOrDefault(e.B);
-                double score = ta + tb == 0 ? 0 : 2.0 * both / (ta + tb);
-                raw.Add((e, both, ta, tb, score));
-            }
-
-            double threshold = raw.Count == 0 ? 0 : raw.Average(r => r.Score);
-            var scores = new List<CouplingScore>();
-            foreach (var r in raw.OrderByDescending(r => r.Score).ThenBy(r => r.Edge.A).ThenBy(r => r.Edge.B))
-            {
-                bool promote = r.Score > threshold;
-                if (promote)
-                {
-                    r.Edge.Type = EdgeType.Coupled;
-                    r.Edge.Weight = EdgeType.Coupled.Baseline();
-                }
-                else r.Edge.Weight = Math.Round(r.Score, 3);
-                scores.Add(new CouplingScore(r.Edge.A, r.Edge.B, r.Both, r.TA, r.TB, r.Score, promote));
-            }
-            return new Result(log, scores, threshold);
+            return log;
         }
     }
 

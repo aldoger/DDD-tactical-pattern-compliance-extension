@@ -149,11 +149,6 @@ global using global::System.Threading.Tasks;
         {
             return classDeclaration.DescendantNodes().OfType<FieldDeclarationSyntax>();
         }
-
-        public bool HasConstructor(ClassDeclarationSyntax classDeclaration)
-        {
-            return classDeclaration.DescendantNodes().OfType<ConstructorDeclarationSyntax>().Any();
-        }
         
         public IEnumerable<ParameterSyntax> GetMethodParameters(MethodDeclarationSyntax methodDeclaration)
         {
@@ -216,11 +211,6 @@ global using global::System.Threading.Tasks;
                 return false;
 
             return methodDeclaration.Parent is not InterfaceDeclarationSyntax;
-        }
-
-        public bool IsClassStatic(ClassDeclarationSyntax classDeclaration)
-        {
-            return classDeclaration.Modifiers.Any(SyntaxKind.StaticKeyword);
         }
 
         public bool IsPropertyImmutable(PropertyDeclarationSyntax property)

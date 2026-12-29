@@ -132,7 +132,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
             "ObservableCollection"
         };
 
-        // Parameter types that never count as domain types (see LooksLikeDomainType).
         private static readonly HashSet<string> NonDomainTypes = new(StringComparer.Ordinal)
         {
             "Guid", "DateTime", "DateTimeOffset", "TimeSpan", "DateOnly", "TimeOnly",

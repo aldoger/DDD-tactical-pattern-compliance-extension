@@ -7,15 +7,12 @@ using System.Threading.Tasks;
 
 namespace DomainTacticalPatternCompliance.Main.StructureInfo
 {
-    /// <summary>
     /// "Entity A memanggil constructor entity B" (Iliopoulos 2025, 4.2.1). Bahan edge OWNERSHIP.
-    /// </summary>
     public readonly record struct CreationRecord(string Creator, string Created, string FoundIn, bool FromFactory = false);
 
-    /// <summary>
+
     /// Satu node call graph = satu method (atau constructor) yang dikunjungi.
     /// Root sebuah call graph adalah "unit perilaku domain" (pengganti endpoint di paper).
-    /// </summary>
     public class CallGraphNode
     {
         // ---- field asli ----
@@ -27,13 +24,12 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
         public string MethodName = "";
         public BaseMethodDeclarationSyntax? Method;
         public bool IsConstructor;
-        /// <summary>Jenis unit untuk root: "entity", "domain service", "factory", "repository", "constructor".</summary>
+        /// Jenis unit untuk root: "entity", "domain service", "factory", "repository", "constructor".
         public string UnitKind = "";
-        /// <summary>Method sudah ada di jalur pemanggilan → tidak ditelusuri lagi (cegah rekursi tak berujung).</summary>
+        /// Method sudah ada di jalur pemanggilan → tidak ditelusuri lagi (cegah rekursi tak berujung).
         public bool IsRecursive;
 
-        // ---- isi seperti CallGraphNode di paper ----
-        public HashSet<string> AccessedEntities { get; } = new();
+        // ---- isi seperti CallGraphNode di paper (tanpa accessedEntities, yang hanya dipakai coupling score) ----
         public HashSet<string> DefinedEntities { get; } = new();
         public HashSet<string> CreatedEntities { get; } = new();
         public HashSet<string> ChangedMembers { get; } = new();
@@ -50,7 +46,7 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
             IsEntityMethod = isEntityMethod;
         }
 
-        /// <summary>Node ini beserta semua turunannya (pre-order).</summary>
+        /// Node ini beserta semua turunannya (pre-order).
         public IEnumerable<CallGraphNode> Walk()
         {
             yield return this;
@@ -59,20 +55,7 @@ namespace DomainTacticalPatternCompliance.Main.StructureInfo
                     yield return n;
         }
 
-        /// <summary>Semua entity yang terlibat di call graph ini = satu "transaksi" untuk coupling score.</summary>
-        public HashSet<string> AllEntities()
-        {
-            var all = new HashSet<string>();
-            foreach (var n in Walk())
-            {
-                all.UnionWith(n.AccessedEntities);
-                all.UnionWith(n.DefinedEntities);
-                all.UnionWith(n.CreatedEntities);
-            }
-            return all;
-        }
-
-        /// <summary>Gambar pohon seperti log tool di paper (Figure 23).</summary>
+        /// Gambar pohon seperti log tool di paper (Figure 23).
         public void Print(StringBuilder sb, string prefix = "", string childPrefix = "")
         {
             var tags = new List<string>();

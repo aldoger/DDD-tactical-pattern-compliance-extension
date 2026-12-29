@@ -64,11 +64,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public ClassStructureInfo? ClassInfo;
         public List<EventParticipant> Publishers { get; } = new();
         public List<EventParticipant> Subscribers { get; } = new();
-
-        public string? Publisher => JoinNames(Publishers);
-
-        public string? Subscriber => JoinNames(Subscribers);
-
         public bool HasPublisher => Publishers.Count > 0;
         public bool HasSubscriber => Subscribers.Count > 0;
 
@@ -87,9 +82,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         {
             if (!Subscribers.Contains(subscriber)) Subscribers.Add(subscriber);
         }
-
-        private static string? JoinNames(List<EventParticipant> participants) =>
-            participants.Count == 0 ? null : string.Join(", ", participants.Select(p => p.TypeName).Distinct());
     }
     public class Factory : DomainModelStruct
     {
@@ -115,8 +107,6 @@ namespace DomainTacticalPatternCompliance.main.StructureInfo
         public bool CreatesOwnType;
         /// <summary>Objek yang dibuat yang juga domain model (entity, value object, domain event).</summary>
         public List<DomainModelStruct> CreatedDomainModels = new List<DomainModelStruct>();
-
-        public string? OwnerName => Owner?.Name;
 
         public void SetOwner(DomainModelStruct owner, ClassStructureInfo ownerClass)
         {

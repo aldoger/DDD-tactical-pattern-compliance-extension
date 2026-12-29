@@ -82,11 +82,6 @@ namespace DomainTacticalPatternCompliance.main.Identifier
         public static bool IsDataHolder(IReadOnlyCollection<ClassStereotype> st) =>
             st.Contains(ClassStereotype.DataClass) || st.Contains(ClassStereotype.DataProvider);
 
-        // Event evidence (published, subscribed or marked) + no behaviour that changes its own state.
-        // Immutability is NOT required here: a mutable event is still an event, it just violates C8.
-        // Requiring it would hide exactly the events C8 has to report.
-        // A type that looks like a value object (structural equality plus With*-style methods or no id member)
-        // and is not marked as an event is left to the scores: publisher/subscriber evidence alone is too weak.
         public static bool IsDomainEvent(DomainModelSignals s, IReadOnlyCollection<ClassStereotype> st)
         {
             bool evidence = s.HasPublisher || s.HasSubscriber || s.IsMarkedAsEvent;
