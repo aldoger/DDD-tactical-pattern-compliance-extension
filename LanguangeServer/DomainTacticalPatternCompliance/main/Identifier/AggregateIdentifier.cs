@@ -15,26 +15,32 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     // =====================================================================================
     //  Identifikasi aggregate berdasarkan Iliopoulos (2025), Bab 4, varian DOMAIN-ONLY:
     //
-    //   Fase 1  Call graph per "unit perilaku domain" (pengganti endpoint)
-    //   Fase 2  ClusteringGraph awal       : REFERENCE / VALUE / EMBEDDED
-    //   Fase 3  Graph enhancement          : OWNERSHIP (dari CreationRecord)
-    //   Fase 4  Clustering                 : Strict Aggregate Clustering (SAC)
+    //   Fase 1  ClusteringGraph awal   : REFERENCE / VALUE / EMBEDDED, dari field & properti entity
+    //   Fase 2  Graph enhancement      : OWNERSHIP, dari CreationRecord yang ditemukan di isi method
+    //   Fase 3  Clustering             : Strict Aggregate Clustering (SAC)
     //
     //  Bagian yang BUKAN dari paper ditandai [EKSTENSI].
     //
-    //  [PENYEDERHANAAN] Coupling score dan edge COUPLED (Fase 3 di paper) tidak dihitung, karena SAC hanya
+    //  [PENYEDERHANAAN] Coupling score dan edge COUPLED (paper, Fase 3) tidak dihitung, karena SAC hanya
     //    menyatukan node lewat OWNERSHIP, EMBEDDED, dan VALUE. Isi cluster tidak berubah; hanya pemilihan root
     //    saat seri yang kini memakai bobot bawaan edge, bukan skor coupling.
+    //
+    //  [PENYEDERHANAAN] Call graph (paper, Fase 1) tidak dibangun. Tanpa coupling score, call graph hanya
+    //    dibutuhkan untuk menemukan CreationRecord, dan itu cukup dengan membaca isi setiap method satu kali
+    //    (lihat MethodScanner). Fase 1–3 di sini = Fase 2–4 di paper.
     //
     //  [EKSTENSI] OWNERSHIP juga dari pembuatan lewat perantara: method entity yang memanggil
     //    factory class, interface factory, atau static factory method entity lain
     //    (AggregateIdentifierOptions.DelegatedCreationAsOwnership).
     //    Membuat wadah kosong (new List<CreditCard>()) TIDAK dihitung: yang dibuat List, bukan CreditCard.
     //
-    //  [EKSTENSI] Fase 1–2 juga mengisi informasi akses di DomainModelList:
+    //  [EKSTENSI] Fase 2 juga mengisi informasi akses di DomainModelList:
     //    DomainService.DomainModelInvolved, Repository.AccessedDomainModels, Repository.AccessedType
     //    (lihat DomainModelAccessResolver). Menggantikan DomainModelIdentifier.ResolveDomainModelReferences.
     // =====================================================================================
+
+
+    public readonly record struct CreationRecord(string Creator, string Created, string FoundIn, bool FromFactory = false);
 
     public sealed class AggregateIdentifierOptions
     {
@@ -47,7 +53,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         ///   - lewat interface factory (DI):    ICreditCardFactory.Create(...)  (diimplementasikan factory class)
         ///   - static factory method entity:    CreditCard.Create(...)
         /// Yang dicatat adalah entity di TIPE KEMBALIAN method itu (CreditCard, Task&lt;CreditCard&gt;,
-        /// List&lt;CreditCard&gt;), dan — bila isi method-nya bisa ditelusuri — hanya bila method itu memang
+        /// List&lt;CreditCard&gt;), dan — bila isi method-nya bisa dibaca — hanya bila method itu memang
         /// membuatnya (bukan sekadar mencari / mengembalikan objek yang sudah ada).
         /// Method INSTANCE entity lain (order.CreateInvoice()) tidak dihitung: yang membuat adalah Order.
         public bool DelegatedCreationAsOwnership { get; init; } = true;
@@ -60,18 +66,12 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         /// tidak boleh menyatukan entity-entity itu lewat edge kuat (EMBEDDED/VALUE) di SAC.
         /// true: satu node per tipe, persis seperti graf di paper.
         public bool ShareValueObjectNodes { get; init; } = false;
-
-        /// Cakupan pengisian <c>DomainService.DomainModelInvolved</c> dan
-        /// <c>Repository.AccessedDomainModels</c>.
-        /// false (bawaan): LANGSUNG — hanya yang disebut di method class itu sendiri (termasuk helper privat
-        /// di class yang sama). Cocok untuk cek kepatuhan, mis. "domain service hanya memakai aggregate root".
-        /// true: TRANSITIF — ikut isi method lain yang dipanggil (entity, service lain).
-        public bool TransitiveDomainModelAccess { get; init; } = false;
     }
 
 
     /// Domain model yang diakses sebuah repository / domain service.
-    /// Daftar diisi di Fase 1 (call graph); <c>PrimaryType</c> repository ditentukan di Fase 2 (signature).
+    /// LANGSUNG: hanya yang disebut di method class itu sendiri (termasuk helper privatnya), tanpa isi method
+    /// class lain. Cocok untuk cek kepatuhan, mis. "domain service hanya memakai aggregate root".
 
     public sealed record DomainModelAccessInfo(
         string Owner,
@@ -105,16 +105,14 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
 
     public sealed class AggregateIdentificationResult
     {
-        public List<CallGraphNode> CallGraphs { get; init; } = new();
-        public List<CallGraphNode> ConstructorGraphs { get; init; } = new();
         public ClusteringGraph InitialGraph { get; init; } = new();
         public ClusteringGraph EnhancedGraph { get; init; } = new();
+        public List<CreationRecord> CreationRecords { get; init; } = new();
         public List<string> OwnershipLog { get; init; } = new();
         public List<IdReference> IdReferences { get; init; } = new();
         public List<AggregateCandidate> StrictAggregates { get; init; } = new();
         public List<EntityReference> EntityReferences { get; init; } = new();
         public List<DomainModelAccessInfo> DomainModelAccess { get; init; } = new();
-        public bool DomainModelAccessTransitive { get; init; }
 
         public IReadOnlyDictionary<string, IReadOnlyList<string>> RepositoryAccess { get; init; } = NoEntries;
 
@@ -129,38 +127,12 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         private static IReadOnlyList<string> Lookup(IReadOnlyDictionary<string, IReadOnlyList<string>> map, string type) =>
             map.TryGetValue(DomainContext.TypeOf(type), out var l) ? l : Array.Empty<string>();
 
-        public string ToReport(bool showCallGraphs = true)
+        public string ToReport()
         {
             var sb = new StringBuilder();
             void Header(string t) { sb.AppendLine(); sb.AppendLine(new string('═', 72)); sb.AppendLine(t); sb.AppendLine(new string('═', 72)); }
 
-            Header("FASE 1 — Call graph per unit perilaku domain");
-            sb.AppendLine($"{CallGraphs.Count} unit perilaku + {ConstructorGraphs.Count} constructor entity (constructor hanya untuk CreationRecord).");
-            if (showCallGraphs)
-            {
-                int i = 1;
-                foreach (var cg in CallGraphs)
-                {
-                    sb.AppendLine($"\n#{i++} ({cg.UnitKind})");
-                    cg.Print(sb);
-                }
-            }
-
-            if (DomainModelAccess.Count > 0)
-            {
-                static string Join(IReadOnlyList<string> xs) => xs.Count > 0 ? string.Join(", ", xs) : "-";
-                sb.AppendLine($"\n[EKSTENSI] Akses domain model — cakupan " +
-                              (DomainModelAccessTransitive ? "TRANSITIF (ikut method yang dipanggil):" : "LANGSUNG (method class itu sendiri):"));
-                foreach (var a in DomainModelAccess)
-                {
-                    sb.AppendLine($"  {a.Owner} ({a.Kind})" + (a.PrimaryType != null ? $"   tipe utama: {a.PrimaryType}" : ""));
-                    sb.AppendLine($"     entity      : {Join(a.Entities)}");
-                    if (a.ValueObjects.Count > 0) sb.AppendLine($"     value obj   : {Join(a.ValueObjects)}");
-                    if (a.DomainClasses.Count > 0) sb.AppendLine($"     domain class: {Join(a.DomainClasses)}");
-                }
-            }
-
-            Header("FASE 2 — ClusteringGraph awal");
+            Header("FASE 1 — ClusteringGraph awal");
             sb.AppendLine($"Node: [{string.Join(", ", InitialGraph.Nodes)}]");
             foreach (var e in InitialGraph.Edges.OrderBy(e => e.Type).ThenBy(e => e.A).ThenBy(e => e.B))
                 sb.AppendLine($"  {e.Type.ToText(),-10} {e.A} — {e.B}   ({e.Reason})");
@@ -171,7 +143,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                     sb.AppendLine($"  {r.FromEntity}.{r.Member} → {r.ToEntity}   [{(r.ViaId ? "ID" : "objek")}{(r.Many ? ", banyak" : "")}]");
             }
 
-            Header("FASE 3 — Graph enhancement");
+            Header("FASE 2 — Graph enhancement");
             sb.AppendLine("OWNERSHIP dari CreationRecord:");
             if (OwnershipLog.Count == 0) sb.AppendLine("  (tidak ada)");
             foreach (var l in OwnershipLog) sb.AppendLine("  " + l);
@@ -179,7 +151,20 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
             foreach (var e in EnhancedGraph.Edges.OrderBy(e => e.Type).ThenBy(e => e.A).ThenBy(e => e.B))
                 sb.AppendLine($"  {e.Type.ToText(),-10} {e.A} — {e.B}   w={e.Weight:0.###}");
 
-            Header("FASE 4 — Strict Aggregate Clustering (SAC)");
+            if (DomainModelAccess.Count > 0)
+            {
+                static string Join(IReadOnlyList<string> xs) => xs.Count > 0 ? string.Join(", ", xs) : "-";
+                sb.AppendLine("\n[EKSTENSI] Akses domain model (method class itu sendiri):");
+                foreach (var a in DomainModelAccess)
+                {
+                    sb.AppendLine($"  {a.Owner} ({a.Kind})" + (a.PrimaryType != null ? $"   tipe utama: {a.PrimaryType}" : ""));
+                    sb.AppendLine($"     entity      : {Join(a.Entities)}");
+                    if (a.ValueObjects.Count > 0) sb.AppendLine($"     value obj   : {Join(a.ValueObjects)}");
+                    if (a.DomainClasses.Count > 0) sb.AppendLine($"     domain class: {Join(a.DomainClasses)}");
+                }
+            }
+
+            Header("FASE 3 — Strict Aggregate Clustering (SAC)");
             PrintCandidates(sb, StrictAggregates);
             return sb.ToString();
         }
@@ -217,37 +202,31 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         {
             var ctx = new DomainContext(dms, _compilation);
 
-            // Fase 1
-            var builder = new CallGraphBuilder(ctx, _options);
-            var (units, ctors) = builder.BuildAll();
-            // isi DomainService.DomainModelInvolved & Repository.AccessedDomainModels dari call graph
-            var access = DomainModelAccessResolver.FillAccessedModels(dms, ctx, builder, _options);
-
-            // Fase 2
+            // Fase 1: graf awal dari field & properti entity
             var graph = ClusteringGraphInitializer.Build(ctx, _options, out var idRefs, out var entityRefs);
             var initial = graph.Clone();
-            // isi Repository.AccessedType dari signature method repository (analisis struktural)
+
+            // Fase 2: baca isi method → OWNERSHIP, sekaligus akses domain model milik domain service & repository
+            var scanner = new MethodScanner(ctx, _options);
+            var creations = scanner.FindCreations();
+            var ownershipLog = GraphEnhancer.Enhance(graph, creations);
+            var access = DomainModelAccessResolver.FillAccessedModels(dms, ctx, scanner);
             DomainModelAccessResolver.FillRepositoryType(dms, ctx, access);
 
             // Fase 3
-            var ownershipLog = GraphEnhancer.Enhance(graph, units, ctors);
-
-            // Fase 4
             var sac = StrictAggregateClustering.Cluster(graph);
 
             return new AggregateIdentificationResult
             {
                 RepositoryAccess = ctx.RepositoryAccessSnapshot(),
                 FactoryCreation = ctx.FactoryCreationSnapshot(),
-                CallGraphs = units,
-                ConstructorGraphs = ctors,
                 InitialGraph = initial,
                 EnhancedGraph = graph,
+                CreationRecords = creations,
                 OwnershipLog = ownershipLog,
                 IdReferences = idRefs,
                 EntityReferences = entityRefs,
                 DomainModelAccess = access,
-                DomainModelAccessTransitive = _options.TransitiveDomainModelAccess,
                 StrictAggregates = sac.Select(c => Describe(c, graph, ctx)).OrderByDescending(a => a.Members.Count()).ThenBy(a => a.Root).ToList()
             };
         }
@@ -313,7 +292,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         private readonly Compilation _compilation;
         private readonly Dictionary<SyntaxTree, SemanticModel> _models = new();
         private readonly Dictionary<string, ClassStructureInfo> _classes = new(StringComparer.Ordinal);
-        private readonly Dictionary<SyntaxNode, MethodStructureInfo> _methodInfos = new();
         private readonly Dictionary<string, List<string>> _repoAccess = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<string>> _factoryCreated = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Dictionary<string, int>> _repoSignatureHits = new(StringComparer.Ordinal);
@@ -371,7 +349,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
                 if (info == null) continue;
 
                 _classes.TryAdd(dm.Name, info);
-                foreach (var m in info.Methods) _methodInfos[m.MethodDeclaration] = m;
 
                 switch (dm)
                 {
@@ -447,7 +424,6 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         public bool IsValueObject(string n) => ValueObjects.Contains(TypeOf(n));
         public bool IsDomainClass(string n) => _classes.ContainsKey(n);
         public ClassStructureInfo? Class(string n) => _classes.TryGetValue(n, out var c) ? c : null;
-        public MethodStructureInfo? MethodInfo(SyntaxNode decl) => _methodInfos.TryGetValue(decl, out var m) ? m : null;
         public IReadOnlyList<string> RepositoriesAccessing(string entity) =>
             _repoAccess.TryGetValue(entity, out var l) ? l : Array.Empty<string>();
 
@@ -522,446 +498,7 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     }
 
     // =====================================================================================
-    //  FASE 1 — Call graph
-    // =====================================================================================
-
-    /// Domain model yang dipakai LANGSUNG oleh satu method: signature + isi method itu sendiri,
-    /// tanpa isi method lain yang dipanggilnya. Tidak bergantung jalur panggilan, jadi disimpan per deklarasi.
-    internal sealed class MethodUsage
-    {
-        public HashSet<string> Entities { get; } = new(StringComparer.Ordinal);
-        public HashSet<string> ValueObjects { get; } = new(StringComparer.Ordinal);
-        /// Domain service / repository / factory class LAIN yang dipanggil
-        public HashSet<string> DomainClasses { get; } = new(StringComparer.Ordinal);
-
-        public void UnionWith(MethodUsage other)
-        {
-            Entities.UnionWith(other.Entities);
-            ValueObjects.UnionWith(other.ValueObjects);
-            DomainClasses.UnionWith(other.DomainClasses);
-        }
-    }
-
-    internal sealed class CallGraphBuilder
-    {
-        private readonly DomainContext _ctx;
-        private readonly AggregateIdentifierOptions _opt;
-        private readonly Dictionary<SyntaxNode, MethodUsage> _ownUsage = new();
-        private readonly Dictionary<string, List<CallGraphNode>> _unitsByClass = new(StringComparer.Ordinal);
-
-        public CallGraphBuilder(DomainContext ctx, AggregateIdentifierOptions opt)
-        {
-            _ctx = ctx; _opt = opt;
-        }
-
-        /// Pemakaian langsung sebuah method (null bila method itu tidak pernah ditelusuri)
-        public MethodUsage? OwnUsageOf(SyntaxNode decl) => _ownUsage.TryGetValue(decl, out var u) ? u : null;
-
-        /// Unit (root call graph) milik sebuah class
-        public IReadOnlyList<CallGraphNode> UnitsOf(string className) =>
-            _unitsByClass.TryGetValue(className, out var l) ? l : Array.Empty<CallGraphNode>();
-
-        private MethodUsage OwnUsage(SyntaxNode decl)
-        {
-            if (!_ownUsage.TryGetValue(decl, out var u)) _ownUsage[decl] = u = new MethodUsage();
-            return u;
-        }
-
-        private void Use(MethodUsage own, ITypeSymbol? t)
-        {
-            own.Entities.UnionWith(_ctx.EntityNamesIn(t));
-            own.ValueObjects.UnionWith(_ctx.ValueObjectNamesIn(t));
-        }
-
-        private void Use(MethodUsage own, TypeSyntax? t)
-        {
-            own.Entities.UnionWith(_ctx.EntityNamesIn(t));
-            own.ValueObjects.UnionWith(_ctx.ValueObjectNamesIn(t));
-        }
-
-        /// Unit perilaku domain (root call graph):
-        ///   - method publik entity, kecuali yang hanya "get" (mengembalikan field saja)
-        ///   - method publik domain service dan factory class
-        ///   - method publik repository
-        /// Constructor entity ditelusuri terpisah: hanya untuk CreationRecord.
-        public (List<CallGraphNode> Units, List<CallGraphNode> Constructors) BuildAll()
-        {
-            var units = new List<CallGraphNode>();
-            var ctors = new List<CallGraphNode>();
-
-            void AddUnits(IEnumerable<string> classNames, string kind, Func<MethodStructureInfo, bool> filter)
-            {
-                foreach (var name in classNames.OrderBy(x => x, StringComparer.Ordinal))
-                {
-                    var cls = _ctx.Class(name)!;
-                    foreach (var m in cls.Methods.Where(m => DomainContext.IsPublic(m.MethodDeclaration) && filter(m)))
-                    {
-                        var node = Trace(cls, m.MethodDeclaration, new List<SyntaxNode>());
-                        node.UnitKind = kind;
-                        units.Add(node);
-                        if (!_unitsByClass.TryGetValue(name, out var ofClass)) _unitsByClass[name] = ofClass = new List<CallGraphNode>();
-                        ofClass.Add(node);
-                    }
-                }
-            }
-
-            AddUnits(_ctx.Entities, "entity", m => !IsPlainGetter(m));
-            AddUnits(_ctx.DomainServices, "domain service", _ => true);
-            AddUnits(_ctx.FactoryClasses, "factory", _ => true);
-            AddUnits(_ctx.Repositories, "repository", _ => true);
-
-            foreach (var name in _ctx.Entities.OrderBy(x => x, StringComparer.Ordinal))
-            {
-                var cls = _ctx.Class(name)!;
-                foreach (var ctor in cls.ClassDeclaration.Members.OfType<ConstructorDeclarationSyntax>())
-                {
-                    if (ctor.Body == null && ctor.ExpressionBody == null) continue;
-                    var node = Trace(cls, ctor, new List<SyntaxNode>());
-                    node.UnitKind = "constructor";
-                    ctors.Add(node);
-                }
-            }
-            return (units, ctors);
-        }
-
-        /// Method yang stereotype-nya hanya "get" (atau kosong) bukan perilaku domain.
-        private static bool IsPlainGetter(MethodStructureInfo m) =>
-            m.Stereotype.Count > 0 && m.Stereotype.All(s => s is MethodStereotype.Get or MethodStereotype.Empty);
-
-        private CallGraphNode Trace(ClassStructureInfo cls, BaseMethodDeclarationSyntax decl, List<SyntaxNode> stack)
-        {
-            bool isEntity = _ctx.IsEntity(cls.ClassName);
-            var node = new CallGraphNode(cls.ClassName, cls.ClassDeclaration, isEntity)
-            {
-                Method = decl,
-                IsConstructor = decl is ConstructorDeclarationSyntax,
-                MethodName = decl is MethodDeclarationSyntax md ? md.Identifier.Text : ".ctor"
-            };
-
-            if (stack.Contains(decl)) { node.IsRecursive = true; return node; }
-            stack = new List<SyntaxNode>(stack) { decl };
-
-            var sm = _ctx.Model(decl.SyntaxTree);
-            var own = OwnUsage(decl);   // pemakaian langsung method ini (sebelum info anak naik)
-
-            // method entity selalu menyentuh entity-nya sendiri
-            if (isEntity)
-                own.Entities.Add(cls.ClassName);
-
-            // parameter bertipe entity
-            foreach (var p in decl.ParameterList.Parameters)
-                Use(own, p.Type);
-
-            // tipe kembalian ikut dihitung sebagai "dipakai"
-            Use(own, (decl as MethodDeclarationSyntax)?.ReturnType);
-
-            // perubahan state sendiri (hanya untuk log call graph): fakta & stereotype yang sudah dihitung (Stereocode)
-            if (isEntity && !node.IsConstructor && _ctx.MethodInfo(decl) is { Facts: { } f } msi)
-            {
-                bool mutator = msi.Stereotype.Any(s => s.IsMutator());
-                if (mutator || f.DataMembersModified > 0)
-                {
-                    node.DefinedEntities.Add(cls.ClassName);
-                    node.ChangedMembers.UnionWith(f.ModifiedDataMembers);
-                }
-            }
-
-            SyntaxNode? body = (SyntaxNode?)decl.Body ?? decl.ExpressionBody;
-            if (body != null)
-            {
-                foreach (var n in body.DescendantNodes())
-                {
-                    switch (n)
-                    {
-                        case ObjectCreationExpressionSyntax:
-                        case ImplicitObjectCreationExpressionSyntax:
-                            HandleCreation(node, own, cls, (ExpressionSyntax)n, sm);
-                            break;
-
-                        case InvocationExpressionSyntax inv:
-                            HandleInvocation(node, own, cls, inv, sm, stack);
-                            break;
-
-                        case IdentifierNameSyntax id:
-                            // variabel / properti / parameter bertipe entity (dan VO) yang dipakai
-                            Use(own, sm.GetTypeInfo(id).Type);
-                            break;
-                    }
-                }
-            }
-
-            // info anak ikut "naik" ke induk (seperti log paper)
-            foreach (var c in node.CalledMethods)
-            {
-                node.DefinedEntities.UnionWith(c.DefinedEntities);
-                node.CreatedEntities.UnionWith(c.CreatedEntities);
-            }
-
-            // factory class yang membuat beberapa entity: produk → entity lain
-            if (_opt.FactoryCreationAsOwnership && _ctx.FactoryClasses.Contains(cls.ClassName) &&
-                decl is MethodDeclarationSyntax fm && node.CreatedEntities.Count > 1)
-            {
-                var product = _ctx.EntityNamesIn(fm.ReturnType).FirstOrDefault(node.CreatedEntities.Contains);
-                if (product != null)
-                    foreach (var other in node.CreatedEntities.Where(x => x != product))
-                        node.CreationRecords.Add(new CreationRecord(product, other, node.FullName, FromFactory: true));
-            }
-            return node;
-        }
-
-        private void HandleCreation(CallGraphNode node, MethodUsage own, ClassStructureInfo cls, ExpressionSyntax creation, SemanticModel sm)
-        {
-            string? name = sm.GetTypeInfo(creation).Type?.Name;
-            if (string.IsNullOrEmpty(name) && creation is ObjectCreationExpressionSyntax oc)
-                name = DomainContext.TypeNames(oc.Type).FirstOrDefault();
-            if (string.IsNullOrEmpty(name)) return;
-
-            if (_ctx.IsValueObject(name)) { own.ValueObjects.Add(name); return; }   // [EKSTENSI]
-            if (!_ctx.IsEntity(name)) return;
-
-            node.CreatedEntities.Add(name);
-            own.Entities.Add(name);
-
-            // entity A memanggil constructor entity B → CreationRecord (paper 4.2.1)
-            if (node.IsEntityMethod && name != cls.ClassName)
-                node.CreationRecords.Add(new CreationRecord(cls.ClassName, name, node.FullName));
-        }
-
-        private void HandleInvocation(CallGraphNode node, MethodUsage own, ClassStructureInfo cls, InvocationExpressionSyntax inv,
-                                      SemanticModel sm, List<SyntaxNode> stack)
-        {
-            string? targetClass = null;
-            MethodDeclarationSyntax? targetDecl = null;
-
-            // 1) SemanticModel: akurat, termasuk overload
-            var info = sm.GetSymbolInfo(inv);
-            var ms = info.Symbol as IMethodSymbol ?? info.CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault();
-            if (ms != null)
-            {
-                targetClass = ms.ContainingType?.Name;
-                targetDecl = ms.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<MethodDeclarationSyntax>().FirstOrDefault();
-                Use(own, ms.ReturnType);   // [EKSTENSI] mis. order.Total() → Money ikut "dipakai"
-            }
-
-            // 2) cadangan: tipe penerima + nama method (overload pertama)
-            if (targetClass == null || targetDecl == null)
-            {
-                string? methodName = null;
-                switch (inv.Expression)
-                {
-                    case MemberAccessExpressionSyntax ma:
-                        targetClass ??= sm.GetTypeInfo(ma.Expression).Type?.Name;
-                        methodName = ma.Name.Identifier.Text;
-                        break;
-                    case IdentifierNameSyntax id:
-                        targetClass ??= cls.ClassName;
-                        methodName = id.Identifier.Text;
-                        break;
-                }
-                if (targetClass != null && methodName != null && _ctx.Class(targetClass) is { } tc)
-                    targetDecl ??= tc.Methods.FirstOrDefault(m => m.MethodName == methodName)?.MethodDeclaration;
-            }
-
-            if (targetClass == null) return;
-
-            // entity yang disebut di tipe kembalian method yang dipanggil (untuk pembuatan lewat perantara)
-            var returned = ms != null
-                ? _ctx.EntityNamesIn(ms.ReturnType)
-                : _ctx.EntityNamesIn(targetDecl?.ReturnType);
-            string via = $"{targetClass}.{ms?.Name ?? targetDecl?.Identifier.Text}";
-
-            if (!_ctx.IsDomainClass(targetClass))
-            {
-                // [EKSTENSI] lewat interface (DI): catat class implementasinya sebagai domain class yang dipakai.
-                // Call graph TIDAK diteruskan ke implementasi.
-                if (ms?.ContainingType is { TypeKind: TypeKind.Interface } iface)
-                {
-                    var impls = _ctx.ImplementationsOf(iface);
-                    foreach (var impl in impls)
-                        if (impl != cls.ClassName) own.DomainClasses.Add(impl);
-
-                    // [EKSTENSI] interface factory: isi method tidak ditelusuri, jadi percaya tipe kembaliannya
-                    if (impls.Any(_ctx.FactoryClasses.Contains))
-                        RecordDelegatedCreation(node, own, cls, returned, createdByCallee: null, via);
-                }
-                return;   // di luar domain → berhenti
-            }
-
-            if (_ctx.IsEntity(targetClass))
-                own.Entities.Add(targetClass);
-            else if (_ctx.IsValueObject(targetClass)) own.ValueObjects.Add(targetClass);   // [EKSTENSI]
-            else if (targetClass != cls.ClassName) own.DomainClasses.Add(targetClass);     // [EKSTENSI]
-
-            var targetCls = _ctx.Class(targetClass)!;
-            CallGraphNode? called = null;
-            if (targetDecl != null && targetCls.ClassDeclaration.Members.Contains(targetDecl))
-            {
-                called = Trace(targetCls, targetDecl, stack);
-                node.CalledMethods.Add(called);
-            }
-
-            // [EKSTENSI] pembuatan lewat factory class atau static factory method entity
-            bool isStatic = ms?.IsStatic ?? targetDecl?.Modifiers.Any(SyntaxKind.StaticKeyword) ?? false;
-            bool viaFactoryClass = _ctx.FactoryClasses.Contains(targetClass);
-            bool viaStaticFactory = _ctx.IsEntity(targetClass) && isStatic;
-            if (viaFactoryClass || viaStaticFactory)
-                RecordDelegatedCreation(node, own, cls, returned,
-                    createdByCallee: called is { IsRecursive: false } ? called.CreatedEntities : null, via);
-        }
-
-        /// [EKSTENSI] Method entity membuat entity lain lewat perantara (factory class / interface factory /
-        /// static factory method) → CreationRecord, sama seperti memanggil constructor-nya langsung.
-        /// <paramref name="createdByCallee"/> = entity yang benar-benar dibuat oleh method perantara
-        /// (null bila isinya tidak bisa ditelusuri; maka tipe kembalian dipercaya).
-        private void RecordDelegatedCreation(CallGraphNode node, MethodUsage own, ClassStructureInfo cls,
-                                             IEnumerable<string> returned, IEnumerable<string>? createdByCallee, string via)
-        {
-            if (!_opt.DelegatedCreationAsOwnership || !node.IsEntityMethod) return;
-
-            foreach (var product in returned.Distinct(StringComparer.Ordinal).ToList())
-            {
-                if (product == cls.ClassName) continue;                                          // membuat dirinya sendiri
-                if (createdByCallee != null && !createdByCallee.Contains(product)) continue;    // hanya mencari / mengembalikan
-
-                node.CreatedEntities.Add(product);
-                own.Entities.Add(product);
-                node.CreationRecords.Add(new CreationRecord(cls.ClassName, product, $"{node.FullName} via {via}", FromFactory: true));
-            }
-        }
-    }
-
-    internal static class DomainModelAccessResolver
-    {
-        private const string RepositoryKind = "repository";
-        private const string DomainServiceKind = "domain service";
-
-        /// Fase 1: daftar domain model yang diakses, dari pemakaian per method di call graph.
-        public static List<DomainModelAccessInfo> FillAccessedModels(
-            DomainModelList dms, DomainContext ctx, CallGraphBuilder cg, AggregateIdentifierOptions opt)
-        {
-            var result = new List<DomainModelAccessInfo>();
-
-            foreach (var dm in dms.DomainModels)
-            {
-                switch (dm)
-                {
-                    case DomainService s when ctx.DomainServices.Contains(s.Name):
-                        {
-                            var usage = Collect(s.Name, ctx, cg, opt.TransitiveDomainModelAccess);
-                            s.DomainModelInvolved.Clear();
-                            foreach (var target in Resolve(dms, usage, includeDomainClasses: true, self: s))
-                                s.AddDomainModelInvolved(target);
-                            result.Add(Info(s.Name, DomainServiceKind, null, usage));
-                            break;
-                        }
-                    case Repository r when ctx.Repositories.Contains(r.Name):
-                        {
-                            var usage = Collect(r.Name, ctx, cg, opt.TransitiveDomainModelAccess);
-                            // sesuai komentar di Repository: hanya entity / value object (/ aggregate)
-                            r.AccessedDomainModels.Clear();
-                            foreach (var target in Resolve(dms, usage, includeDomainClasses: false, self: r))
-                                r.AddAccessedDomainModel(target);
-                            result.Add(Info(r.Name, RepositoryKind, null, usage));
-                            break;
-                        }
-                }
-            }
-
-            return result
-                .GroupBy(a => (a.Kind, a.Owner)).Select(g => g.First())   // nama ganda di DomainModelList
-                .OrderBy(a => a.Kind, StringComparer.Ordinal)
-                .ThenBy(a => a.Owner, StringComparer.Ordinal)
-                .ToList();
-        }
-
-        /// Fase 2: tipe utama repository. Urutan: nama cocok (OrderRepository → Order) → entity lebih dulu
-        /// daripada VO → paling sering muncul di signature → nama. Kandidat diambil dari signature, ditambah
-        /// hasil Fase 1 sebagai cadangan bila signature tidak menyebut entity/VO sama sekali.
-        public static void FillRepositoryType(DomainModelList dms, DomainContext ctx, List<DomainModelAccessInfo> access)
-        {
-            for (int i = 0; i < access.Count; i++)
-            {
-                var a = access[i];
-                if (a.Kind != RepositoryKind) continue;
-
-                var hits = ctx.RepositorySignatureHits(a.Owner);
-                string? primary = hits.Keys.Concat(a.Entities).Concat(a.ValueObjects)
-                    .Distinct(StringComparer.Ordinal)
-                    .OrderByDescending(t => NameMatch(a.Owner, t))
-                    .ThenByDescending(t => ctx.IsEntity(t))
-                    .ThenByDescending(t => hits.GetValueOrDefault(t))
-                    .ThenBy(t => t, StringComparer.Ordinal)
-                    .FirstOrDefault();
-
-                access[i] = a with { PrimaryType = primary };
-                foreach (var r in dms.DomainModels.OfType<Repository>().Where(r => r.Name == a.Owner))
-                    r.AccessedType = primary;
-            }
-        }
-
-        // ---------------------------------------------------------------- bantuan
-
-        /// Langsung  : gabungan pemakaian method-method milik class itu sendiri (publik + helper privat
-        ///             yang terjangkau), tanpa isi method class lain.
-        /// Transitif : gabungan pemakaian semua node di call graph unit-unit class itu.
-        private static MethodUsage Collect(string owner, DomainContext ctx, CallGraphBuilder cg, bool transitive)
-        {
-            IEnumerable<SyntaxNode> decls = transitive
-                ? cg.UnitsOf(owner).SelectMany(u => u.Walk()).Where(n => n.Method != null).Select(n => (SyntaxNode)n.Method!)
-                : ctx.Class(owner)!.Methods.Select(m => (SyntaxNode)m.MethodDeclaration);
-
-            var acc = new MethodUsage();
-            foreach (var d in decls)
-                if (cg.OwnUsageOf(d) is { } u) acc.UnionWith(u);
-            acc.DomainClasses.Remove(owner);
-            return acc;
-        }
-
-        /// Nama → objek DomainModelStruct, dengan jenis yang cocok (entity hanya dipetakan ke Entity, dst.).
-        private static IEnumerable<DomainModelStruct> Resolve(
-            DomainModelList dms, MethodUsage u, bool includeDomainClasses, DomainModelStruct self)
-        {
-            foreach (var dm in dms.DomainModels)
-            {
-                if (ReferenceEquals(dm, self)) continue;
-                bool hit = dm switch
-                {
-                    Entity => u.Entities.Contains(dm.Name),
-                    ValueObject => u.ValueObjects.Contains(dm.Name),
-                    DomainService or Repository => includeDomainClasses && u.DomainClasses.Contains(dm.Name),
-                    Factory f => includeDomainClasses && f.IsClass && u.DomainClasses.Contains(dm.Name),
-                    _ => false
-                };
-                if (hit) yield return dm;
-            }
-        }
-
-        private static DomainModelAccessInfo Info(string owner, string kind, string? primary, MethodUsage u) =>
-            new(owner, kind, primary, Sorted(u.Entities), Sorted(u.ValueObjects), Sorted(u.DomainClasses));
-
-        private static IReadOnlyList<string> Sorted(IEnumerable<string> xs) =>
-            xs.OrderBy(x => x, StringComparer.Ordinal).ToList();
-
-        /// 2 = nama repository persis menunjuk tipe ini, 1 = berakhiran nama tipe (EfOrderRepository), 0 = tidak.
-        private static int NameMatch(string repository, string type)
-        {
-            string stem = repository;
-            if (stem.Length > 1 && stem[0] == 'I' && char.IsUpper(stem[1])) stem = stem[1..];
-            foreach (var suffix in new[] { "Repository", "Repo" })
-                if (stem.EndsWith(suffix, StringComparison.Ordinal)) { stem = stem[..^suffix.Length]; break; }
-            if (stem.Length == 0) return 0;
-
-            var forms = new List<string> { type, type + "s", type + "es" };
-            if (type.EndsWith("y", StringComparison.Ordinal)) forms.Add(type[..^1] + "ies");
-
-            if (forms.Contains(stem)) return 2;
-            if (forms.Any(f => stem.EndsWith(f, StringComparison.Ordinal))) return 1;
-            return 0;
-        }
-    }
-
-    // =====================================================================================
-    //  FASE 2 — ClusteringGraph awal
+    //  FASE 1 — ClusteringGraph awal
     // =====================================================================================
 
     internal static class ClusteringGraphInitializer
@@ -1041,18 +578,300 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
     }
 
     // =====================================================================================
-    //  FASE 3 — Graph enhancement
+    //  FASE 2 — Pemindaian isi method & graph enhancement
     // =====================================================================================
+
+    /// Domain model yang dipakai LANGSUNG oleh satu method: signature + isi method itu sendiri,
+    /// tanpa isi method lain yang dipanggilnya.
+    internal sealed class MethodUsage
+    {
+        public HashSet<string> Entities { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> ValueObjects { get; } = new(StringComparer.Ordinal);
+        /// Domain service / repository / factory class LAIN yang dipanggil
+        public HashSet<string> DomainClasses { get; } = new(StringComparer.Ordinal);
+
+        public void UnionWith(MethodUsage other)
+        {
+            Entities.UnionWith(other.Entities);
+            ValueObjects.UnionWith(other.ValueObjects);
+            DomainClasses.UnionWith(other.DomainClasses);
+        }
+    }
+
+    /// Method milik class domain yang isinya bisa dibaca.
+    internal readonly record struct DomainMethod(ClassStructureInfo Class, BaseMethodDeclarationSyntax Decl);
+
+    /// Pemanggilan yang mungkin membuat entity lewat perantara. Products = entity di tipe kembaliannya.
+    /// Target = null bila isi method perantara tidak bisa dibaca; maka tipe kembaliannya dipercaya.
+    internal readonly record struct FactoryCall(IReadOnlyList<string> Products, DomainMethod? Target, string Via);
+
+    /// Hasil membaca isi SATU method.
+    internal sealed class MethodScan
+    {
+        public MethodUsage Usage { get; } = new();
+        /// Entity yang di-new di method ini
+        public HashSet<string> Created { get; } = new(StringComparer.Ordinal);
+        /// Method class domain yang dipanggil method ini
+        public List<DomainMethod> Calls { get; } = new();
+        public List<FactoryCall> FactoryCalls { get; } = new();
+    }
+
+    /// Membaca isi method class domain. Setiap method dibaca satu kali dan hasilnya disimpan.
+    internal sealed class MethodScanner
+    {
+        private readonly DomainContext _ctx;
+        private readonly AggregateIdentifierOptions _opt;
+        private readonly Dictionary<SyntaxNode, MethodScan> _scans = new();
+
+        public MethodScanner(DomainContext ctx, AggregateIdentifierOptions opt)
+        {
+            _ctx = ctx; _opt = opt;
+        }
+
+        /// CreationRecord dari semua method entity dan factory class, lalu constructor entity.
+        public List<CreationRecord> FindCreations()
+        {
+            var records = new List<CreationRecord>();
+
+            foreach (var cls in ClassesOf(_ctx.Entities))
+                foreach (var m in cls.Methods)
+                    AddEntityCreations(records, new DomainMethod(cls, m.MethodDeclaration));
+
+            if (_opt.FactoryCreationAsOwnership)
+                foreach (var cls in ClassesOf(_ctx.FactoryClasses))
+                    foreach (var m in cls.Methods)
+                        AddFactoryCreations(records, new DomainMethod(cls, m.MethodDeclaration), m.MethodDeclaration.ReturnType);
+
+            foreach (var cls in ClassesOf(_ctx.Entities))
+                foreach (var ctor in cls.ClassDeclaration.Members.OfType<ConstructorDeclarationSyntax>())
+                    AddEntityCreations(records, new DomainMethod(cls, ctor));
+
+            return records;
+        }
+
+        /// Domain model yang dipakai semua method sebuah class, tanpa isi method class lain.
+        public MethodUsage UsageOf(string className)
+        {
+            var cls = _ctx.Class(className)!;
+            var usage = new MethodUsage();
+            foreach (var m in cls.Methods)
+                usage.UnionWith(Scan(new DomainMethod(cls, m.MethodDeclaration)).Usage);
+            usage.DomainClasses.Remove(className);
+            return usage;
+        }
+
+        // ---------------------------------------------------------------- CreationRecord
+
+        private void AddEntityCreations(List<CreationRecord> records, DomainMethod method)
+        {
+            string self = method.Class.ClassName;
+            string foundIn = FullName(method);
+            var scan = Scan(method);
+
+            // entity A memanggil constructor entity B (paper 4.2.1)
+            foreach (var created in scan.Created.Where(c => c != self))
+                records.Add(new CreationRecord(self, created, foundIn));
+
+            // [EKSTENSI] lewat perantara: factory class / interface factory / static factory method
+            if (!_opt.DelegatedCreationAsOwnership) return;
+            foreach (var call in scan.FactoryCalls)
+            {
+                var made = call.Target is { } target ? CreatedBy(target) : null;
+                foreach (var product in call.Products)
+                {
+                    if (product == self) continue;                                // membuat dirinya sendiri
+                    if (made != null && !made.Contains(product)) continue;        // hanya mencari / mengembalikan
+                    records.Add(new CreationRecord(self, product, $"{foundIn} via {call.Via}", FromFactory: true));
+                }
+            }
+        }
+
+        /// Factory class yang membuat beberapa entity: produk (tipe kembalian) → entity lain yang ikut dibuat.
+        private void AddFactoryCreations(List<CreationRecord> records, DomainMethod method, TypeSyntax returnType)
+        {
+            var created = CreatedBy(method);
+            if (created.Count < 2) return;
+
+            var product = _ctx.EntityNamesIn(returnType).FirstOrDefault(created.Contains);
+            if (product == null) return;
+            foreach (var other in created.Where(x => x != product))
+                records.Add(new CreationRecord(product, other, FullName(method), FromFactory: true));
+        }
+
+        /// Entity yang dibuat sebuah method, termasuk lewat method domain yang dipanggilnya
+        /// (mis. Create() memanggil helper privat Build()). Aman untuk pemanggilan yang berputar.
+        private HashSet<string> CreatedBy(DomainMethod start)
+        {
+            var created = new HashSet<string>(StringComparer.Ordinal);
+            var visited = new HashSet<SyntaxNode>();
+            var pending = new Stack<DomainMethod>();
+            pending.Push(start);
+            while (pending.Count > 0)
+            {
+                var method = pending.Pop();
+                if (!visited.Add(method.Decl)) continue;
+                var scan = Scan(method);
+                created.UnionWith(scan.Created);
+                foreach (var call in scan.Calls) pending.Push(call);
+                if (_opt.DelegatedCreationAsOwnership && _ctx.IsEntity(method.Class.ClassName))
+                    foreach (var call in scan.FactoryCalls.Where(c => c.Target == null)) created.UnionWith(call.Products);
+            }
+            return created;
+        }
+
+        private static string FullName(DomainMethod m) =>
+            $"{m.Class.ClassName}.{(m.Decl is MethodDeclarationSyntax md ? md.Identifier.Text : ".ctor")}";
+
+        private IEnumerable<ClassStructureInfo> ClassesOf(IEnumerable<string> names) =>
+            names.OrderBy(x => x, StringComparer.Ordinal).Select(n => _ctx.Class(n)!);
+
+        // ---------------------------------------------------------------- membaca satu method
+
+        private MethodScan Scan(DomainMethod method)
+        {
+            var (cls, decl) = method;
+            if (_scans.TryGetValue(decl, out var scan)) return scan;
+            _scans[decl] = scan = new MethodScan();
+
+            // method entity selalu menyentuh entity-nya sendiri
+            if (_ctx.IsEntity(cls.ClassName)) scan.Usage.Entities.Add(cls.ClassName);
+
+            // tipe parameter dan tipe kembalian ikut dihitung sebagai "dipakai"
+            foreach (var p in decl.ParameterList.Parameters) Use(scan.Usage, p.Type);
+            Use(scan.Usage, (decl as MethodDeclarationSyntax)?.ReturnType);
+
+            SyntaxNode? body = (SyntaxNode?)decl.Body ?? decl.ExpressionBody;
+            if (body == null) return scan;
+
+            var sm = _ctx.Model(decl.SyntaxTree);
+            foreach (var n in body.DescendantNodes())
+            {
+                switch (n)
+                {
+                    case BaseObjectCreationExpressionSyntax creation:
+                        ReadCreation(scan, creation, sm);
+                        break;
+                    case InvocationExpressionSyntax inv:
+                        ReadInvocation(scan, cls, inv, sm);
+                        break;
+                    case IdentifierNameSyntax id:
+                        // variabel / properti / parameter bertipe entity (dan VO) yang dipakai
+                        Use(scan.Usage, sm.GetTypeInfo(id).Type);
+                        break;
+                }
+            }
+            return scan;
+        }
+
+        private void Use(MethodUsage usage, ITypeSymbol? t)
+        {
+            usage.Entities.UnionWith(_ctx.EntityNamesIn(t));
+            usage.ValueObjects.UnionWith(_ctx.ValueObjectNamesIn(t));
+        }
+
+        private void Use(MethodUsage usage, TypeSyntax? t)
+        {
+            usage.Entities.UnionWith(_ctx.EntityNamesIn(t));
+            usage.ValueObjects.UnionWith(_ctx.ValueObjectNamesIn(t));
+        }
+
+        private void ReadCreation(MethodScan scan, BaseObjectCreationExpressionSyntax creation, SemanticModel sm)
+        {
+            string? name = sm.GetTypeInfo(creation).Type?.Name;
+            if (string.IsNullOrEmpty(name) && creation is ObjectCreationExpressionSyntax oc)
+                name = DomainContext.TypeNames(oc.Type).FirstOrDefault();
+            if (string.IsNullOrEmpty(name)) return;
+
+            if (_ctx.IsValueObject(name)) scan.Usage.ValueObjects.Add(name);
+            else if (_ctx.IsEntity(name))
+            {
+                scan.Created.Add(name);
+                scan.Usage.Entities.Add(name);
+            }
+        }
+
+        private void ReadInvocation(MethodScan scan, ClassStructureInfo cls, InvocationExpressionSyntax inv, SemanticModel sm)
+        {
+            string? targetClass = null;
+            MethodDeclarationSyntax? targetDecl = null;
+
+            // 1) SemanticModel: akurat, termasuk overload
+            var info = sm.GetSymbolInfo(inv);
+            var ms = info.Symbol as IMethodSymbol ?? info.CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault();
+            if (ms != null)
+            {
+                targetClass = ms.ContainingType?.Name;
+                targetDecl = ms.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                Use(scan.Usage, ms.ReturnType);   // mis. order.Total() → Money ikut "dipakai"
+            }
+
+            // 2) cadangan: tipe penerima + nama method (overload pertama)
+            if (targetClass == null || targetDecl == null)
+            {
+                string? methodName = null;
+                switch (inv.Expression)
+                {
+                    case MemberAccessExpressionSyntax ma:
+                        targetClass ??= sm.GetTypeInfo(ma.Expression).Type?.Name;
+                        methodName = ma.Name.Identifier.Text;
+                        break;
+                    case IdentifierNameSyntax id:
+                        targetClass ??= cls.ClassName;
+                        methodName = id.Identifier.Text;
+                        break;
+                }
+                if (targetClass != null && methodName != null && _ctx.Class(targetClass) is { } tc)
+                    targetDecl ??= tc.Methods.FirstOrDefault(m => m.MethodName == methodName)?.MethodDeclaration;
+            }
+
+            if (targetClass == null) return;
+
+            // entity yang disebut di tipe kembalian method yang dipanggil (untuk pembuatan lewat perantara)
+            var products = (ms != null ? _ctx.EntityNamesIn(ms.ReturnType) : _ctx.EntityNamesIn(targetDecl?.ReturnType))
+                .Distinct(StringComparer.Ordinal).ToList();
+            string via = $"{targetClass}.{ms?.Name ?? targetDecl?.Identifier.Text}";
+
+            if (_ctx.Class(targetClass) is not { } targetCls)
+            {
+                // lewat interface (DI): catat class implementasinya sebagai domain class yang dipakai
+                if (ms?.ContainingType is { TypeKind: TypeKind.Interface } iface)
+                {
+                    var impls = _ctx.ImplementationsOf(iface);
+                    foreach (var impl in impls)
+                        if (impl != cls.ClassName) scan.Usage.DomainClasses.Add(impl);
+
+                    // interface factory: isi implementasinya tidak dibaca, jadi tipe kembaliannya dipercaya
+                    if (impls.Any(_ctx.FactoryClasses.Contains))
+                        scan.FactoryCalls.Add(new FactoryCall(products, null, via));
+                }
+                return;   // di luar domain
+            }
+
+            if (_ctx.IsEntity(targetClass)) scan.Usage.Entities.Add(targetClass);
+            else if (_ctx.IsValueObject(targetClass)) scan.Usage.ValueObjects.Add(targetClass);
+            else if (targetClass != cls.ClassName) scan.Usage.DomainClasses.Add(targetClass);
+
+            DomainMethod? target = targetDecl != null && targetCls.ClassDeclaration.Members.Contains(targetDecl)
+                ? new DomainMethod(targetCls, targetDecl)
+                : null;
+            if (target is { } call) scan.Calls.Add(call);
+
+            // pembuatan lewat factory class atau static factory method entity
+            bool isStatic = ms?.IsStatic ?? targetDecl?.Modifiers.Any(SyntaxKind.StaticKeyword) ?? false;
+            if (_ctx.FactoryClasses.Contains(targetClass) || (_ctx.IsEntity(targetClass) && isStatic))
+                scan.FactoryCalls.Add(new FactoryCall(products, target, via));
+        }
+    }
 
     internal static class GraphEnhancer
     {
         /// OWNERSHIP dari CreationRecord yang ditemukan di method dan constructor entity (dan factory class).
         /// Mengembalikan log perubahan edge untuk laporan.
-        public static List<string> Enhance(ClusteringGraph g, List<CallGraphNode> units, List<CallGraphNode> ctors)
+        public static List<string> Enhance(ClusteringGraph g, List<CreationRecord> creations)
         {
             var log = new List<string>();
             var seen = new HashSet<(string, string)>();
-            foreach (var rec in units.Concat(ctors).SelectMany(cg => cg.Walk()).SelectMany(n => n.CreationRecords))
+            foreach (var rec in creations)
             {
                 if (!seen.Add((rec.Creator, rec.Created))) continue;
                 var old = g.GetEdge(rec.Creator, rec.Created);
@@ -1065,8 +884,122 @@ namespace DomainTacticalPatternCompliance.Main.Identifier
         }
     }
 
+    internal static class DomainModelAccessResolver
+    {
+        private const string RepositoryKind = "repository";
+        private const string DomainServiceKind = "domain service";
+
+        /// Daftar domain model yang diakses, dari isi method class itu sendiri.
+        public static List<DomainModelAccessInfo> FillAccessedModels(
+            DomainModelList dms, DomainContext ctx, MethodScanner scanner)
+        {
+            var result = new List<DomainModelAccessInfo>();
+
+            foreach (var dm in dms.DomainModels)
+            {
+                switch (dm)
+                {
+                    case DomainService s when ctx.DomainServices.Contains(s.Name):
+                        {
+                            var usage = scanner.UsageOf(s.Name);
+                            s.DomainModelInvolved.Clear();
+                            foreach (var target in Resolve(dms, usage, includeDomainClasses: true, self: s))
+                                s.AddDomainModelInvolved(target);
+                            result.Add(Info(s.Name, DomainServiceKind, null, usage));
+                            break;
+                        }
+                    case Repository r when ctx.Repositories.Contains(r.Name):
+                        {
+                            var usage = scanner.UsageOf(r.Name);
+                            // sesuai komentar di Repository: hanya entity / value object (/ aggregate)
+                            r.AccessedDomainModels.Clear();
+                            foreach (var target in Resolve(dms, usage, includeDomainClasses: false, self: r))
+                                r.AddAccessedDomainModel(target);
+                            result.Add(Info(r.Name, RepositoryKind, null, usage));
+                            break;
+                        }
+                }
+            }
+
+            return result
+                .GroupBy(a => (a.Kind, a.Owner)).Select(g => g.First())   // nama ganda di DomainModelList
+                .OrderBy(a => a.Kind, StringComparer.Ordinal)
+                .ThenBy(a => a.Owner, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        /// Tipe utama repository. Urutan: nama cocok (OrderRepository → Order) → entity lebih dulu
+        /// daripada VO → paling sering muncul di signature → nama. Kandidat diambil dari signature, ditambah
+        /// daftar akses di atas sebagai cadangan bila signature tidak menyebut entity/VO sama sekali.
+        public static void FillRepositoryType(DomainModelList dms, DomainContext ctx, List<DomainModelAccessInfo> access)
+        {
+            for (int i = 0; i < access.Count; i++)
+            {
+                var a = access[i];
+                if (a.Kind != RepositoryKind) continue;
+
+                var hits = ctx.RepositorySignatureHits(a.Owner);
+                string? primary = hits.Keys.Concat(a.Entities).Concat(a.ValueObjects)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderByDescending(t => NameMatch(a.Owner, t))
+                    .ThenByDescending(t => ctx.IsEntity(t))
+                    .ThenByDescending(t => hits.GetValueOrDefault(t))
+                    .ThenBy(t => t, StringComparer.Ordinal)
+                    .FirstOrDefault();
+
+                access[i] = a with { PrimaryType = primary };
+                foreach (var r in dms.DomainModels.OfType<Repository>().Where(r => r.Name == a.Owner))
+                    r.AccessedType = primary;
+            }
+        }
+
+        // ---------------------------------------------------------------- bantuan
+
+        /// Nama → objek DomainModelStruct, dengan jenis yang cocok (entity hanya dipetakan ke Entity, dst.).
+        private static IEnumerable<DomainModelStruct> Resolve(
+            DomainModelList dms, MethodUsage u, bool includeDomainClasses, DomainModelStruct self)
+        {
+            foreach (var dm in dms.DomainModels)
+            {
+                if (ReferenceEquals(dm, self)) continue;
+                bool hit = dm switch
+                {
+                    Entity => u.Entities.Contains(dm.Name),
+                    ValueObject => u.ValueObjects.Contains(dm.Name),
+                    DomainService or Repository => includeDomainClasses && u.DomainClasses.Contains(dm.Name),
+                    Factory f => includeDomainClasses && f.IsClass && u.DomainClasses.Contains(dm.Name),
+                    _ => false
+                };
+                if (hit) yield return dm;
+            }
+        }
+
+        private static DomainModelAccessInfo Info(string owner, string kind, string? primary, MethodUsage u) =>
+            new(owner, kind, primary, Sorted(u.Entities), Sorted(u.ValueObjects), Sorted(u.DomainClasses));
+
+        private static IReadOnlyList<string> Sorted(IEnumerable<string> xs) =>
+            xs.OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+        /// 2 = nama repository persis menunjuk tipe ini, 1 = berakhiran nama tipe (EfOrderRepository), 0 = tidak.
+        private static int NameMatch(string repository, string type)
+        {
+            string stem = repository;
+            if (stem.Length > 1 && stem[0] == 'I' && char.IsUpper(stem[1])) stem = stem[1..];
+            foreach (var suffix in new[] { "Repository", "Repo" })
+                if (stem.EndsWith(suffix, StringComparison.Ordinal)) { stem = stem[..^suffix.Length]; break; }
+            if (stem.Length == 0) return 0;
+
+            var forms = new List<string> { type, type + "s", type + "es" };
+            if (type.EndsWith("y", StringComparison.Ordinal)) forms.Add(type[..^1] + "ies");
+
+            if (forms.Contains(stem)) return 2;
+            if (forms.Any(f => stem.EndsWith(f, StringComparison.Ordinal))) return 1;
+            return 0;
+        }
+    }
+
     // =====================================================================================
-    //  FASE 4 — Strict Aggregate Clustering (DFS + Union-Find)
+    //  FASE 3 — Strict Aggregate Clustering (DFS + Union-Find)
     // =====================================================================================
 
     internal static class StrictAggregateClustering
